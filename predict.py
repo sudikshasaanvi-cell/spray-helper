@@ -9,19 +9,46 @@ import config
 
 _cached_model = None
 _cached_names = None
+_cached_active = None
+
+BASE_MODEL = "model/tomato.keras"
+ACTIVE_JSON = "model/active_model.json"
 
 CONF_MIN = config.CONF_MIN
 HEAT_THRESH = config.HEAT_THRESH
 IMG_SIZE = config.IMG_SIZE
 
 
+def active_config():
+    """Which model/temperature to use; defaults to the old model."""
+    global _cached_active
+    if _cached_active is None:
+        if os.path.exists(ACTIVE_JSON):
+            with open(ACTIVE_JSON) as f:
+                _cached_active = json.load(f)
+        else:
+            _cached_active = {"model": BASE_MODEL, "temperature": 1.0}
+    return _cached_active
+
+
 def load():
     global _cached_model, _cached_names
     if _cached_model is None:
-        _cached_model = tf.keras.models.load_model("model/tomato.keras")
+        _cached_model = tf.keras.models.load_model(active_config()["model"])
         with open("model/class_names.json") as f:
             _cached_names = json.load(f)
     return _cached_model, _cached_names
+
+
+def _calibrate(probs):
+    """Apply the saved temperature (no change when temperature is 1.0)."""
+    t = float(active_config().get("temperature", 1.0))
+    if t == 1.0:
+        return probs
+    logp = np.log(np.clip(probs, 1e-12, 1.0)) / t
+    logp = logp - logp.max(axis=1, keepdims=True)
+    e = np.exp(logp)
+    return e / e.sum(axis=1, keepdims=True)
 
 
 def _prep(img_bgr):
@@ -31,11 +58,17 @@ def _prep(img_bgr):
     return arr, rgb, resized
 
 
-def predict(img_bgr):
-    """Return (class_name, confidence). Low confidence -> 'retake'."""
+def predict_probs(img_bgr):
+    """Return (class_names, calibrated probabilities) for one image."""
     model, class_names = load()
     arr, _, _ = _prep(img_bgr)
-    probs = model.predict(arr, verbose=0)[0]
+    probs = model.predict(arr, verbose=0)
+    return class_names, _calibrate(probs)[0]
+
+
+def predict(img_bgr):
+    """Return (class_name, confidence). Low confidence -> 'retake'."""
+    class_names, probs = predict_probs(img_bgr)
     idx = int(np.argmax(probs))
     conf = float(probs[idx])
     if conf < CONF_MIN:
