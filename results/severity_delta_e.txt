@@ -1,0 +1,4 @@
+DELTA_E (p95 of healthy leaf pixels) = 23.75
+severity.py DELTA_E = 23.75
+pixels=1292925 healthy_images=100
+mask: leaf_mask, eroded 3 px, saturation>=55, value>=70

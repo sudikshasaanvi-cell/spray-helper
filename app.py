@@ -236,6 +236,7 @@ with tabDetails:
             else:
                 st.metric("Leaf area affected", f"{sev['pct']}%", sev["level"])
             st.image(cv2.cvtColor(sev["overlay"], cv2.COLOR_BGR2RGB), caption="Severity overlay")
+            st.caption("Colour-based estimate")
             ci = class_names.index(label)
             hm, ov = predict.gradcam(model, img, ci)
             st.image(cv2.cvtColor(ov, cv2.COLOR_BGR2RGB), caption="Grad-CAM")
