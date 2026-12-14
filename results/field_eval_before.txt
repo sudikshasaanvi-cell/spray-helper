@@ -1,0 +1,71 @@
+Field baseline BEFORE fine-tuning (current model)
+model: model/tomato.keras
+split: 60/20/20 by image, seed 42; exact duplicates removed by MD5
+raw photos=744 dropped_duplicates=3 kept=741
+duplicate hashes across splits=0
+train photos=441
+val photos=145
+test photos=155
+
+=== 8-class accuracy per split ===
+train: 0.2517 (111/441)
+val: 0.3103 (45/145)
+test: 0.2774 (43/155)
+
+=== per-class: train ===
+class,photos,correct,accuracy
+Tomato___Bacterial_spot,66,0,0.0000
+Tomato___Early_blight,52,35,0.6731
+Tomato___Late_blight,66,41,0.6212
+Tomato___Leaf_Mold,54,2,0.0370
+Tomato___Septoria_leaf_spot,89,30,0.3371
+Tomato___Tomato_Yellow_Leaf_Curl_Virus,45,1,0.0222
+Tomato___Tomato_mosaic_virus,32,0,0.0000
+Tomato___healthy,37,2,0.0541
+
+=== per-class: val ===
+class,photos,correct,accuracy
+Tomato___Bacterial_spot,22,0,0.0000
+Tomato___Early_blight,17,13,0.7647
+Tomato___Late_blight,22,13,0.5909
+Tomato___Leaf_Mold,18,1,0.0556
+Tomato___Septoria_leaf_spot,29,15,0.5172
+Tomato___Tomato_Yellow_Leaf_Curl_Virus,15,2,0.1333
+Tomato___Tomato_mosaic_virus,10,0,0.0000
+Tomato___healthy,12,1,0.0833
+
+=== per-class: test ===
+class,photos,correct,accuracy
+Tomato___Bacterial_spot,22,1,0.0455
+Tomato___Early_blight,19,14,0.7368
+Tomato___Late_blight,23,12,0.5217
+Tomato___Leaf_Mold,19,1,0.0526
+Tomato___Septoria_leaf_spot,31,12,0.3871
+Tomato___Tomato_Yellow_Leaf_Curl_Virus,15,3,0.2000
+Tomato___Tomato_mosaic_virus,12,0,0.0000
+Tomato___healthy,14,0,0.0000
+
+=== binary affected = 1 - P(healthy), threshold 0.5 ===
+train: accuracy=0.9093 recall=0.9876 precision=0.9194 TP=399 FP=35 FN=5 TN=2 n=441
+val: accuracy=0.9103 recall=0.9850 precision=0.9225 TP=131 FP=11 FN=2 TN=1 n=145
+test: accuracy=0.8774 recall=0.9645 precision=0.9067 TP=136 FP=14 FN=5 TN=0 n=155
+
+=== validation confidence-threshold table ===
+threshold,answered_pct,accuracy_on_answered,answered
+0.50,97.2,0.3191,141
+0.55,95.2,0.3261,138
+0.60,93.1,0.3259,135
+0.65,89.0,0.3333,129
+0.70,86.2,0.3360,125
+0.75,85.5,0.3306,124
+0.80,83.4,0.3306,121
+0.85,75.2,0.3303,109
+0.90,66.9,0.3402,97
+0.95,53.8,0.3077,78
+
+=== FINAL TEST NUMBERS (test split only) ===
+8-class accuracy: 0.2774 (43/155)
+binary accuracy: 0.8774
+binary recall (affected): 0.9645
+binary precision (affected): 0.9067
+test photos: 155

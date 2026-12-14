@@ -1,0 +1,19 @@
+PlantDoc field photos: 60/20/20 split by image, seed 42
+Raw photos: 744
+Duplicate files dropped: 3
+Photos kept: 741
+train: 441
+val: 145
+test: 155
+Duplicate hashes across splits: 0
+Tomato___Bacterial_spot: 66/22/22
+Tomato___Early_blight: 52/17/19
+Tomato___Late_blight: 66/22/23
+Tomato___Leaf_Mold: 54/18/19
+Tomato___Septoria_leaf_spot: 89/29/31
+Tomato___Tomato_Yellow_Leaf_Curl_Virus: 45/15/15
+Tomato___Tomato_mosaic_virus: 32/10/12
+Tomato___healthy: 37/12/14
+dropped field_test/Tomato___Septoria_leaf_spot/train_early-blight-septoria-ls-fig-3.jpg (same bytes as field_test/Tomato___Septoria_leaf_spot/test_early-blight-septoria-ls-fig-3.jpg)
+dropped field_test/Tomato___Septoria_leaf_spot/train_tomato_V8.jpg (same bytes as field_test/Tomato___Bacterial_spot/test_tomato_V8.jpg)
+dropped field_test/Tomato___Tomato_Yellow_Leaf_Curl_Virus/train_tylcv-seminar-1-638.jpg (same bytes as field_test/Tomato___Tomato_Yellow_Leaf_Curl_Virus/test_tylcv-seminar-1-638.jpg)
