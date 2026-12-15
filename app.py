@@ -131,21 +131,23 @@ def _safe_advice(text):
 def _advice_card(class_name):
     advice = rag.advice_for(class_name)
     if not advice:
-        st.info("Ask your agriculture officer.")
+        st.info("**RAG advice:** no guide section in `docs/` for this "
+                "disease yet. Ask your agriculture officer.")
         return
     text = _safe_advice(advice[0].get("text", ""))
     if not text:
-        st.info("Ask your agriculture officer.")
+        st.info("**RAG advice:** the guide section had no safe excerpt to "
+                "show. Ask your agriculture officer.")
         return
     source = advice[0].get("source", "")
     with st.container(border=True):
-        st.markdown("**From the crop guide**")
+        st.markdown("**RAG advice from the crop guide**")
         st.markdown(text.replace("\n", "  \n"))
         if source.startswith("http"):
             st.markdown(f"Source: [{source}]({source})")
         else:
             st.caption(f"Source: {source}")
-        st.caption("Follow the dose on your product label.")
+        st.caption("Retrieved from `docs/`. Follow the dose on your product label.")
 
 
 def _single_result(img):
@@ -180,6 +182,8 @@ def _analyze_grid(img, rows=3, cols=3):
                 "severity_pct": sev.get("pct"),
                 "level": level,
                 "severity_text": res.get("severity_text"),
+                "class_index": res.get("class_index"),
+                "explain_img": tile,
                 "confirmed_by_closeup": False,
                 "closeup_name": None,
             })
@@ -262,7 +266,7 @@ def _closeup_files():
     return sorted(CLOSEUP_DIR.glob("*.png"))
 
 
-def _apply_closeup(cell, result, source_name):
+def _apply_closeup(cell, result, source_name, explain_img=None):
     sev = result.get("severity") or {}
     level = (sev.get("level")
              if config.SHOW_LEVELS and result.get("show_levels") else None)
@@ -278,6 +282,9 @@ def _apply_closeup(cell, result, source_name):
         "severity_pct": sev.get("pct"),
         "level": level,
         "severity_text": result.get("severity_text"),
+        "class_index": result.get("class_index"),
+        "explain_img": (explain_img if explain_img is not None
+                        else cell.get("explain_img")),
         "confirmed_by_closeup": True,
         "closeup_name": source_name,
     })
@@ -363,7 +370,7 @@ with tab_leaf:
                     _, gradcam = predict.gradcam(model, img,
                                                  r.get("class_index"))
                     st.image(cv2.cvtColor(gradcam, cv2.COLOR_BGR2RGB),
-                             caption="Where the AI looked "
+                             caption="Grad-CAM: where the AI looked "
                                      "(explanation, not a measurement)",
                              width="stretch")
                 except Exception:
@@ -646,6 +653,62 @@ with tab_field:
             st.dataframe(_cells_table(cells), width="stretch",
                          hide_index=True)
 
+        with st.expander("Explain one square (Grad-CAM + RAG advice)"):
+            st.caption("Grad-CAM shows which part of the crop drove the "
+                       "model's guess. RAG advice comes only from the "
+                       "source-linked guide sections in docs/.")
+            names = [c["name"] for c in cells]
+            default_idx = next(
+                (i for i, c in enumerate(cells)
+                 if c["action"] == "Spray"
+                 and rag.advice_for(c.get("class_name"))), 0)
+            pick = st.selectbox("Square to explain", names,
+                                index=default_idx,
+                                key=f"explain_square_{field_key}")
+            explain_cell = next(c for c in cells if c["name"] == pick)
+            explain_img = explain_cell.get("explain_img")
+            if explain_img is None:
+                x0, y0, x1, y1 = explain_cell["bbox"]
+                explain_img = field_img[y0:y1, x0:x1]
+            ec1, ec2 = st.columns(2)
+            with ec1:
+                st.image(cv2.cvtColor(explain_img, cv2.COLOR_BGR2RGB),
+                         caption=f"{pick} - image used",
+                         width="stretch")
+            with ec2:
+                if explain_cell["action"] == "No plant found":
+                    st.info("The plant gate stopped this square, so Grad-CAM "
+                            "is not shown.")
+                else:
+                    try:
+                        _, gcam = predict.gradcam(
+                            model, explain_img,
+                            explain_cell.get("class_index"))
+                        st.image(cv2.cvtColor(gcam, cv2.COLOR_BGR2RGB),
+                                 caption="Grad-CAM: where the AI looked",
+                                 width="stretch")
+                    except Exception:
+                        st.info("Grad-CAM could not be drawn for this square.")
+            conf = explain_cell.get("confidence")
+            conf_text = f"{conf * 100:.0f}%" if conf is not None else "-"
+            st.write(f"**{pick}: {explain_cell['action']}** · "
+                     f"{explain_cell.get('display_class') or 'no plant'} · "
+                     f"confidence {conf_text}")
+            if (explain_cell["action"] == "Spray"
+                    and explain_cell.get("class_name")
+                    and "healthy" not in str(
+                        explain_cell["class_name"]).lower()):
+                _advice_card(explain_cell["class_name"])
+            elif explain_cell["action"] == "Check closer":
+                st.info("No pesticide advice until a close-up confirms the "
+                        "problem.")
+            elif explain_cell["action"] == "Skip":
+                st.success("No disease detected in this square; no spray "
+                           "advice needed.")
+            else:
+                st.info("No plant found in this square, so there is no "
+                        "disease advice.")
+
         check_cells = [c for c in cells if c["action"] == "Check closer"]
         if check_cells:
             st.subheader("Close-up check")
@@ -664,7 +727,8 @@ with tab_field:
                             try:
                                 close_img = _decode(up_close.getvalue())
                                 close_r = _single_result(close_img)
-                                _apply_closeup(cell, close_r, "uploaded close-up")
+                                _apply_closeup(cell, close_r, "uploaded close-up",
+                                               close_img)
                                 st.session_state["field_cells"] = cells
                                 st.session_state["field_notice"] = (
                                     f"{cell['name']} updated from close-up: "
@@ -685,7 +749,7 @@ with tab_field:
                             st.session_state["demo_closeup_idx"] = idx + 1
                             close_img = cv2.imread(str(path))
                             close_r = _single_result(close_img)
-                            _apply_closeup(cell, close_r, path.name)
+                            _apply_closeup(cell, close_r, path.name, close_img)
                             st.session_state["field_cells"] = cells
                             st.session_state["field_notice"] = (
                                 f"{cell['name']} updated from close-up: "
