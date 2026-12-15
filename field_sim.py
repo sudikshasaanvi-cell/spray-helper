@@ -55,14 +55,17 @@ def compare(grid, buffer=False, **kw):
             "buffer_cells": b.get("buffer_cells", [])}
 
 
-def draw(grid, result, title=""):
+def draw(grid, result, title="", labels=None):
     fig, ax = plt.subplots(figsize=(4, 4))
     rows, cols = len(grid), len(grid[0])
     for r in range(rows):
         for c in range(cols):
             status, level = grid[r][c]
             ax.add_patch(plt.Rectangle((c, rows - 1 - r), 1, 1, fc=COLORS[status], ec="black"))
-            label = LABELS.get(status, status) + (f"\n{level}" if level else "")
+            if labels is not None and (r, c) in labels:
+                label = labels[(r, c)]
+            else:
+                label = LABELS.get(status, status) + (f"\n{level}" if level else "")
             ax.text(c + .5, rows - 1 - r + .8, label, ha="center", va="center", fontsize=8)
     pts = [(c + .5, rows - 1 - r + .5) for r, c in result["route"]]
     for i in range(len(pts) - 1):

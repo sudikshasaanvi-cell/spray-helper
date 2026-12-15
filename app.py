@@ -1,72 +1,96 @@
+"""Smart Spray Helper - final two-tab demo.
+
+Run: streamlit run app.py
+
+Every decision comes from the same pipeline:
+    gate -> classify -> decision -> severity (only for Spray / Check closer)
+"""
+import hashlib
+import html
+import re
+from pathlib import Path
+
 import cv2
+import matplotlib
 import numpy as np
 import pandas as pd
 import streamlit as st
-import io
 
-st.set_page_config(page_title="Smart Spray Planner", page_icon="🌿", layout="wide")
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
-st.markdown("""
-<style>
-#MainMenu {visibility: hidden;}
-footer {visibility: hidden;}
-html, body, [class*="css"] { font-size: 18px; }
-.stButton>button { font-size: 20px; padding: 12px 24px; border-radius: 12px; }
-.card { background: #F1F8E9; border-radius: 16px; padding: 20px; margin: 10px 0; }
-.banner { border-radius: 16px; padding: 24px; font-size: 26px; font-weight: 700; text-align: center; margin: 10px 0; }
-.banner-green { background: #C8E6C9; color: #1B5E20; }
-.banner-red { background: #FFCDD2; color: #B71C1C; }
-.banner-yellow { background: #FFF9C4; color: #F57F17; }
-.banner-blue { background: #E3F2FD; color: #0D47A1; }
-.metric-card { background: #FFFFFF; border: 2px solid #2E7D32; border-radius: 14px; padding: 16px; text-align: center; }
-</style>
-""", unsafe_allow_html=True)
-
-import field_sim
-from weather_rules import check_weather
-import predict
-import pipeline
-import rag
-import field_map
-import field_pipeline
-import spray_plan
 import config
+import decision
+import field_sim
+import gate
+import pipeline
+import predict
+import rag
+from weather_rules import check_weather
 
-st.markdown("<h1 style='font-size:42px;'>🌿 Smart Spray Planner</h1>", unsafe_allow_html=True)
-st.markdown("<p style='font-size:22px; color:#2E7D32;'><b>Spray only where it is needed.</b></p>", unsafe_allow_html=True)
+st.set_page_config(page_title="Smart Spray Helper", layout="wide")
+
+st.markdown(
+    """
+    <style>
+    html, body, [class*="css"] { font-size: 18px; }
+    .block-container { padding-top: 2rem; }
+    .card {
+        background: #F7FAF5; border: 1px solid #DDE8D6; border-radius: 16px;
+        padding: 18px 20px; margin: 8px 0;
+    }
+    .banner {
+        border-radius: 16px; padding: 22px; font-size: 26px; font-weight: 700;
+        text-align: center; margin: 8px 0;
+    }
+    .banner-green { background: #C8E6C9; color: #1B5E20; }
+    .banner-red { background: #FFCDD2; color: #B71C1C; }
+    .banner-amber { background: #FFF3CD; color: #7A4F01; }
+    .banner-blue { background: #E3F2FD; color: #0D47A1; }
+    .small-note { color: #4E5D4A; font-size: 15px; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+DEMO = Path("samples/demo")
+SINGLE_DIR = DEMO / "single"
+CLOSEUP_DIR = DEMO / "closeups"
+FIELD_DEMO_1 = DEMO / "field_9leaves.png"
+FIELD_DEMO_2 = DEMO / "field_photo.png"
+MANIFEST = DEMO / "demo_manifest.csv"
+
+BANNER_CSS = {
+    "Spray": "banner-red",
+    "Check closer": "banner-amber",
+    "Skip": "banner-green",
+    "No plant found": "banner-blue",
+}
+BGR = {
+    "Spray": (60, 60, 220),
+    "Skip": (80, 180, 80),
+    "Check closer": (0, 180, 255),
+    "No plant found": (160, 160, 160),
+}
+LEVEL_PRIORITY = {"Severe": "Urgent", "Moderate": "Soon", "Mild": "Monitor"}
+DOSE_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:ml|g|kg|l|litre|liter|ha|acre)\b"
+    r"|\b\d+(?:\.\d+)?\s*%"
+    r"|\bdose\b|\bdosage\b|@\s*\d",
+    re.IGNORECASE,
+)
 
 
 @st.cache_resource
-def load_model():
-    # Advice is read directly from the matching guide section, so startup does
-    # not need the Qdrant index or the embedding models.
-    m, names = predict.load()
-    return m, names
+def _load_models():
+    return predict.load()
 
 
-model, class_names = load_model()
-
-tabPlan, tabSim, tabWeather, tabDetails, tabRes = st.tabs(
-    ["Spray plan", "Simulation", "Weather", "Plant details", "📊 Results"])
+with st.spinner("Loading the tomato model..."):
+    model, class_names = _load_models()
 
 
-def _clean(name):
-    if not name:
-        return ""
-    return name.split("___")[-1].replace("_", " ").strip()
-
-
-# ---------- Spray plan ----------
-BANNER_CSS = {
-    "Spray": "banner-red",
-    "Check closer": "banner-yellow",
-    "Retake": "banner-yellow",
-    "No plant found": "banner-blue",
-    "Skip": "banner-green",
-}
-
-
-def _decode_bytes(data):
+def _decode(data):
     arr = np.frombuffer(data, np.uint8)
     img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
     if img is None:
@@ -74,452 +98,721 @@ def _decode_bytes(data):
     return img
 
 
-def _upload_bytes(uploaded):
-    """Read an UploadedFile without depending on its current file pointer."""
-    if hasattr(uploaded, "getvalue"):
-        return uploaded.getvalue()
-    return uploaded.read()
+def _read_bytes(path):
+    return Path(path).read_bytes()
 
 
-def _show_banner(action, headline, reason):
+def _clean(name):
+    if not name:
+        return ""
+    return str(name).split("___")[-1].replace("_", " ").strip()
+
+
+def _priority(action, level):
+    if action != "Spray" or not config.SHOW_LEVELS:
+        return ""
+    return LEVEL_PRIORITY.get(level, "")
+
+
+def _banner(action, headline, reason):
     css = BANNER_CSS.get(action, "banner-blue")
-    st.markdown(f"<div class='banner {css}'>{headline}</div>",
+    st.markdown(f"<div class='banner {css}'>{html.escape(headline)}</div>",
                 unsafe_allow_html=True)
     st.markdown(f"**Why:** {reason}")
 
 
-def _render_field_result(img, cells, grid, result, plan, overlay, info=None):
-    """One banner + plan for a field photo or a 3x3 close-up sheet."""
-    _show_banner(plan["banner"], plan["headline"], plan["banner_reason"])
-    if info is not None:
-        if info.get("yolo_used"):
-            st.caption(f"Detector: {info['message']}")
+def _safe_advice(text):
+    """Keep the guide text, but never show a dose line."""
+    parts = re.split(r"(?<=[.!?])\s+|\n+", text or "")
+    kept = [p.strip() for p in parts if p.strip() and not DOSE_RE.search(p)]
+    return " ".join(kept).strip()
+
+
+def _advice_card(class_name):
+    advice = rag.advice_for(class_name)
+    if not advice:
+        st.info("Ask your agriculture officer.")
+        return
+    text = _safe_advice(advice[0].get("text", ""))
+    if not text:
+        st.info("Ask your agriculture officer.")
+        return
+    source = advice[0].get("source", "")
+    with st.container(border=True):
+        st.markdown("**From the crop guide**")
+        st.markdown(text.replace("\n", "  \n"))
+        if source.startswith("http"):
+            st.markdown(f"Source: [{source}]({source})")
         else:
-            st.info(info.get("message", "Tile method used."))
-    st.markdown(f"**Weather gate:** {plan['gate']}")
-    if plan["gate_reasons"]:
-        for reason in plan["gate_reasons"]:
-            st.write(f"- {reason}")
-
-    st.image(cv2.cvtColor(overlay, cv2.COLOR_BGR2RGB), width="stretch")
-
-    tot = plan["totals"]
-    m1, m2, m3 = st.columns(3)
-    with m1:
-        saved = 0
-        if tot["litres_mode_a"]:
-            saved = round(100 * (tot["litres_mode_a"] - tot["litres_mode_b"])
-                          / tot["litres_mode_a"], 1)
-        st.markdown(f"<div class='metric-card'><b>Pesticide saved</b><br>"
-                    f"<span style='font-size:32px;color:#2E7D32;'>{saved}%</span></div>",
-                    unsafe_allow_html=True)
-    with m2:
-        st.markdown(f"<div class='metric-card'><b>Litres (A vs B)</b><br>"
-                    f"<span style='font-size:22px;'>{tot['litres_mode_a']} → "
-                    f"{tot['litres_mode_b']}</span></div>", unsafe_allow_html=True)
-    with m3:
-        st.markdown(f"<div class='metric-card'><b>Time saved</b><br>"
-                    f"<span style='font-size:32px;color:#2E7D32;'>"
-                    f"{tot['time_saved_pct']}%</span></div>",
-                    unsafe_allow_html=True)
-    if tot["money_saved"] is not None:
-        st.write(f"Money saved: {tot['money_saved']}")
-
-    st.subheader("Route steps")
-    for step in plan["steps"]:
-        st.write(step)
-    st.caption("Use the dose on your label.")
-
-    st.subheader("Spray amount per section")
-    amt_df = pd.DataFrame(plan["per_square"])[
-        ["cell", "action", "reason", "litres"]]
-    st.dataframe(amt_df, use_container_width=True)
-
-    if any("n_boxes" in c for c in cells):
-        with st.expander("YOLO per-square details"):
-            yolo_rows = [{
-                "cell": c["name"],
-                "action": c["display_status"],
-                "boxes": c.get("n_boxes"),
-                "affected boxes": c.get("n_affected_boxes"),
-                "healthy boxes": c.get("n_healthy_boxes"),
-                "affected cover %": round(100 * c.get("affected_cov", 0), 1),
-                "best affected conf": c.get("best_affected_conf"),
-                "plant cover %": round(100 * c.get("veg_fraction", 0), 1),
-                "severity %": c.get("severity"),
-            } for c in cells]
-            st.dataframe(pd.DataFrame(yolo_rows), use_container_width=True)
-            st.caption("Affected boxes are red, healthy boxes are green on "
-                       "the map above.")
-
-    # The simulation tab reads these keys, so it is filled from this photo.
-    if len(grid) == 3 and len(grid[0]) == 3:
-        for r in range(3):
-            for c in range(3):
-                status, level = grid[r][c]
-                if status == "infected":
-                    level = level or "Moderate"
-                    st.session_state[f"sim{r}{c}"] = f"infected-{level}"
-                elif status == "retake":
-                    st.session_state[f"sim{r}{c}"] = "check closer"
-                else:
-                    st.session_state[f"sim{r}{c}"] = "healthy"
-
-    st.subheader("Simulation (auto-filled from this photo)")
-    figA = field_sim.draw(
-        grid, result["A"],
-        f"Mode A: spray all - {result['A']['litres']} L, "
-        f"{result['A']['seconds']} s")
-    figB = field_sim.draw(
-        grid, result["B"],
-        f"Mode B: AI-targeted - {result['B']['litres']} L, "
-        f"{result['B']['seconds']} s")
-    ca, cb = st.columns(2)
-    ca.pyplot(figA)
-    cb.pyplot(figB)
-    st.success(f"Pesticide saved: {result['litres_saved_pct']}%  |  "
-               f"Time saved: {result['time_saved_pct']}%")
-
-    df = pd.DataFrame(plan["per_square"])
-    st.download_button("Download spray_plan.csv",
-                       df.to_csv(index=False).encode(),
-                       "spray_plan.csv", "text/csv")
-    ok, buf = cv2.imencode(".png", overlay)
-    if ok:
-        st.download_button("Download map PNG", buf.tobytes(),
-                           "spray_map.png", "image/png")
+            st.caption(f"Source: {source}")
+        st.caption("Follow the dose on your product label.")
 
 
-def _item_bytes(item):
-    """Read bytes from an upload or from a demo file already loaded as bytes."""
-    if isinstance(item, (bytes, bytearray)):
-        return bytes(item)
-    return _upload_bytes(item)
+def _single_result(img):
+    return pipeline.analyze(img)
 
 
-def _nine_photo_plan(files, price, weather):
-    """Build a 3x3 contact sheet and analyse each close-up with the pipeline."""
-    tile = 320
-    rows = cols = 3
-    sheet = np.full((tile * rows, tile * cols, 3), 235, np.uint8)
-    cells, grid = [], []
-    for i in range(rows * cols):
-        r, c = divmod(i, cols)
-        x0, y0 = c * tile, r * tile
-        x1, y1 = x0 + tile, y0 + tile
-        name = chr(ord("A") + r) + str(c + 1)
-
-        if i < len(files):
-            img = cv2.resize(_decode_bytes(_item_bytes(files[i])), (tile, tile))
-            sheet[y0:y1, x0:x1] = img
-            res = pipeline.analyze(img)
-        else:
-            cv2.rectangle(sheet, (x0, y0), (x1, y1), (205, 205, 205), -1)
-            res = {
-                "action": "No plant found",
-                "reason": "No photo uploaded for this square.",
-                "class_name": None, "display_class": "", "confidence": None,
-                "affected_score": None, "severity": None,
-                "severity_text": None, "show_levels": False,
-                "plant_fraction": 0.0,
-            }
-
-        action = res["action"]
-        sev = res.get("severity") or {}
-        level = sev.get("level") if res.get("show_levels") else None
-        if action == "Spray":
-            grid.append(("infected", level))
-            status = "infected"
-        elif action in ("Check closer", "Retake"):
-            grid.append(("retake", None))
-            status = "retake"
-        else:
-            grid.append(("healthy", None))
-            status = "healthy"
-
-        cells.append({
-            "name": name, "row": r, "col": c, "bbox": (x0, y0, x1, y1),
-            "status": status, "display_status": action,
-            "reason": res["reason"], "class": res.get("class_name"),
-            "confidence": res.get("confidence"),
-            "affected_score": res.get("affected_score"),
-            "severity": sev.get("pct"), "level": level,
-            "severity_text": res.get("severity_text"),
-            "veg_fraction": res.get("plant_fraction", 0.0),
-            "subcrops_used": 1, "f": 1.0 if action == "Spray" else 0.0,
-            "blur_var": 0, "next_step": "",
-            "spray_votes": 1 if action == "Spray" else 0,
-            "check_votes": 1 if action == "Check closer" else 0,
-            "skip_votes": 1 if action == "Skip" else 0,
-        })
-
-    result = field_sim.compare(grid)
-    plan = spray_plan.build_plan(
-        cells, result,
-        price_per_litre=(price if price > 0 else None),
-        weather=weather, litres_per_cell=0.5)
-    overlay = field_map.draw_field_map(sheet, cells, rows, cols)
-    return sheet, cells, grid, result, plan, overlay
+def _analyze_grid(img, rows=3, cols=3):
+    h, w = img.shape[:2]
+    cells = []
+    for r in range(rows):
+        for c in range(cols):
+            x0 = round(c * w / cols)
+            x1 = round((c + 1) * w / cols)
+            y0 = round(r * h / rows)
+            y1 = round((r + 1) * h / rows)
+            tile = img[y0:y1, x0:x1]
+            res = _single_result(tile)
+            sev = res.get("severity") or {}
+            level = (sev.get("level")
+                     if config.SHOW_LEVELS and res.get("show_levels") else None)
+            cells.append({
+                "name": chr(ord("A") + r) + str(c + 1),
+                "row": r, "col": c, "bbox": (x0, y0, x1, y1),
+                "action": res["action"],
+                "priority": _priority(res["action"], level),
+                "reason": res["reason"],
+                "class_name": res.get("class_name"),
+                "display_class": res.get("display_class") or "",
+                "confidence": res.get("confidence"),
+                "affected_score": res.get("affected_score"),
+                "plant_fraction": res.get("plant_fraction", 0.0),
+                "severity_pct": sev.get("pct"),
+                "level": level,
+                "severity_text": res.get("severity_text"),
+                "confirmed_by_closeup": False,
+                "closeup_name": None,
+            })
+    return cells
 
 
-with tabPlan:
-    left, right = st.columns([0.4, 0.6])
-    with left:
-        mode = st.radio("Photo input",
-                        ["One field photo", "Nine close-up photos"],
-                        horizontal=True, key="sp_mode")
-        img_bytes, files = None, None
-        if mode == "One field photo":
-            up = st.file_uploader("Upload a field photo",
-                                  type=["jpg", "jpeg", "png"], key="sp")
-            st.caption("Take a photo of the plants you plan to spray, about "
-                       "arm's length away.")
-            db1, db2 = st.columns(2)
-            if db1.button("Try the demo field", key="sp_demo"):
-                try:
-                    with open("samples/demo_field.png", "rb") as fh:
-                        st.session_state["sp_bytes"] = fh.read()
-                    st.session_state["sp_demo_field"] = True
-                except Exception:
-                    st.warning("Could not load the demo field.")
-            if db2.button("Try a real field photo", key="sp_example"):
-                try:
-                    with open("samples/field_example.jpg", "rb") as fh:
-                        st.session_state["sp_bytes"] = fh.read()
-                    st.session_state["sp_demo_field"] = False
-                except Exception:
-                    st.warning("Could not load example photo.")
-            if up is not None:
-                img_bytes = _upload_bytes(up)
-                st.session_state["sp_demo_field"] = False
-            else:
-                img_bytes = st.session_state.get("sp_bytes")
-            if st.session_state.get("sp_demo_field"):
-                st.caption("Demo field: A1 severe, A2 healthy, A3 moderate, "
-                           "B2 bare soil (no spray).")
-        else:
-            files = st.file_uploader(
-                "Upload 9 close-up photos (A1 to C3)",
-                type=["jpg", "jpeg", "png"], accept_multiple_files=True,
-                key="sp_nine")
-            st.caption("One photo per square. Missing squares are marked "
-                       "No plant found.")
-            if st.button("Try the 9 close-up demo", key="sp_nine_demo_btn"):
-                st.session_state["sp_nine_demo"] = True
-            if files:
-                st.session_state["sp_nine_demo"] = False
-
-        with st.expander("Inputs (advanced)"):
-            yolo_ready = field_pipeline.yolo_available()
-            use_yolo = st.checkbox(
-                "Use YOLO detector", value=yolo_ready,
-                disabled=not yolo_ready, key="sp_yolo",
-                help="Finds leaf boxes, then checks affected squares. "
-                     "Falls back to the tile method if weights are missing.")
-            if not yolo_ready:
-                st.caption(field_pipeline.yolo_status()["message"])
-            rows = st.slider("Grid rows", 1, 6, 3, key="sp_rows")
-            cols = st.slider("Grid cols", 1, 6, 3, key="sp_cols")
-            strictness = st.selectbox("Strictness",
-                                      ["cautious", "balanced", "fewer"],
-                                      index=1, key="sp_strict")
-            buffer = st.checkbox("Spread buffer (spray neighbours of infected)",
-                                 key="sp_buffer")
-            price = st.number_input("Price per litre (optional)", value=0.0,
-                                    min_value=0.0, key="sp_price")
-            st.subheader("Weather")
-            t = st.number_input("Temp (C)", value=28.0, key="sp_t")
-            h = st.number_input("Humidity (%)", value=55.0, key="sp_h")
-            w = st.number_input("Wind (km/h)", value=8.0, key="sp_w")
-            rn = st.number_input("Rain (%)", value=10.0, key="sp_rn")
-
-    weather = {"temp_c": t, "humidity_pct": h,
-               "wind_kmh": w, "rain_pct": rn}
-
-    with right:
-        if mode == "One field photo" and img_bytes is not None:
-            info = None
-            with st.spinner("Checking your plants..."):
-                try:
-                    img = _decode_bytes(img_bytes)
-                    if use_yolo:
-                        grid, cells, _, info = field_pipeline.analyze_field_v2(
-                            img, rows, cols, use_yolo=True,
-                            strictness=strictness)
-                    else:
-                        grid, cells, _ = field_map.analyze_field(
-                            img, rows, cols, strictness=strictness)
-                    result = field_sim.compare(
-                        grid, buffer=buffer, sec_move=10, sec_spray=15,
-                        litres_per_cell=0.5)
-                    plan = spray_plan.build_plan(
-                        cells, result,
-                        price_per_litre=(price if price > 0 else None),
-                        weather=weather, litres_per_cell=0.5)
-                    if info is not None and info.get("yolo_used"):
-                        overlay = field_pipeline.draw_field_map_v2(
-                            img, cells, rows, cols, info.get("boxes"))
-                    else:
-                        overlay = field_map.draw_field_map(
-                            img, cells, rows, cols)
-                except Exception:
-                    st.error("Could not read this photo. Please try another.")
-                    st.stop()
-            _render_field_result(img, cells, grid, result, plan, overlay,
-                                 info=info)
-        elif mode == "Nine close-up photos" and files:
-            with st.spinner("Checking the nine close-ups..."):
-                try:
-                    img, cells, grid, result, plan, overlay = _nine_photo_plan(
-                        files[:9], price, weather)
-                except Exception:
-                    st.error("Could not read one of these photos. "
-                             "Please try again.")
-                    st.stop()
-            _render_field_result(img, cells, grid, result, plan, overlay)
-        else:
-            st.info("Upload a photo or try the example to see results.")
-
-
-# ---------- Simulation ----------
-with tabSim:
-    st.write("Set each of the 9 field sections:")
-    opts = ["healthy", "infected-Mild", "infected-Moderate", "infected-Severe", "check closer"]
+def _grid_from_cells(cells):
     grid = []
-    for r_ in range(3):
-        cols_, row = st.columns(3), []
-        for c_ in range(3):
-            v = cols_[c_].selectbox(f"Row {r_+1}, Col {c_+1}", opts, key=f"sim{r_}{c_}")
-            if v.startswith("infected"):
-                row.append(("infected", v.split("-")[1]))
-            elif v == "check closer":
+    for r in range(3):
+        row = []
+        for c in range(3):
+            cell = next(x for x in cells if x["row"] == r and x["col"] == c)
+            if cell["action"] == "Spray":
+                row.append(("infected", cell.get("level")))
+            elif cell["action"] == "Check closer":
                 row.append(("retake", None))
             else:
-                row.append((v, None))
+                row.append(("healthy", None))
         grid.append(row)
-    st.subheader("Assumptions (simulation only)")
-    sm = st.slider("Seconds to move across one section", 5, 30, 10, key="sim_sm")
-    ss = st.slider("Extra seconds to spray one section", 5, 30, 15, key="sim_ss")
-    lp = st.slider("Litres per section (full dose)", 0.1, 2.0, 0.5, key="sim_lp")
-    buf = st.checkbox("Spread buffer", key="sim_buf")
-    out = field_sim.compare(grid, sec_move=sm, sec_spray=ss, litres_per_cell=lp, buffer=buf)
-    choice = st.radio("Show route", ["Spray everything", "AI-targeted"], horizontal=True, key="sim_route")
-    mk = "A" if choice == "Spray everything" else "B"
-    fig = field_sim.draw(grid, out[mk], f"{'Mode A' if mk=='A' else 'Mode B'}: {out[mk]['litres']} L, {out[mk]['seconds']} s")
-    st.pyplot(fig)
-    st.success(f"Pesticide saved: {out['litres_saved_pct']}%  |  Time saved: {out['time_saved_pct']}%")
-    if out["B"]["retake_cells"]:
-        st.warning("Check closer for sections: "
-                   f"{[(r+1, c+1) for r, c in out['B']['retake_cells']]}")
-    if out.get("buffer_cells"):
-        st.info(f"Buffer added: {out['buffer_cells']}")
+    return grid
 
 
-# ---------- Weather ----------
-with tabWeather:
-    t = st.number_input("Temperature (C)", value=28.0)
-    h = st.number_input("Humidity (%)", value=55.0)
-    w = st.number_input("Wind speed (km/h)", value=8.0)
-    rn = st.number_input("Rain chance (%)", value=10.0)
-    res = check_weather(t, h, w, rn)
-    st.header(res["decision"])
-    for rule in res["why"]:
-        st.write(f"- {rule['text']}  Source: [{rule['source']}]({rule['url']})")
-    for n in res["notes"]:
-        st.info(n)
+def _short_action(action):
+    return {"No plant found": "No plant"}.get(action, action)
 
 
-# ---------- Plant details ----------
-with tabDetails:
-    up = st.file_uploader("Upload a tomato leaf photo",
-                          type=["jpg", "jpeg", "png"], key="pd")
-    if up:
-        with st.spinner("Checking your plant..."):
+def _draw_field(img, cells):
+    """Translucent square colours and one short label per square."""
+    out = img.copy()
+    overlay = img.copy()
+    for cell in cells:
+        x0, y0, x1, y1 = cell["bbox"]
+        cv2.rectangle(overlay, (x0, y0), (x1, y1),
+                      BGR.get(cell["action"], (180, 180, 180)), -1)
+    out = cv2.addWeighted(overlay, 0.30, out, 0.70, 0)
+
+    h, w = out.shape[:2]
+    for r in range(1, 3):
+        cv2.line(out, (0, round(r * h / 3)), (w, round(r * h / 3)),
+                 (255, 255, 255), 2)
+    for c in range(1, 3):
+        cv2.line(out, (round(c * w / 3), 0), (round(c * w / 3), h),
+                 (255, 255, 255), 2)
+
+    for cell in cells:
+        x0, y0, x1, y1 = cell["bbox"]
+        label = f"{cell['name']} {_short_action(cell['action'])}"
+        if cell["action"] == "Spray" and cell.get("priority"):
+            label += f" - {cell['priority']}"
+        if cell.get("confirmed_by_closeup"):
+            label += " *"
+        font = 0.52 if (x1 - x0) < 380 else 0.68
+        pos = (x0 + 8, y0 + 24)
+        cv2.putText(out, label, pos, cv2.FONT_HERSHEY_SIMPLEX, font,
+                    (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(out, label, pos, cv2.FONT_HERSHEY_SIMPLEX, font,
+                    (255, 255, 255), 1, cv2.LINE_AA)
+    return out
+
+
+def _cells_table(cells):
+    rows = []
+    for c in cells:
+        rows.append({
+            "square": c["name"],
+            "decision": c["action"],
+            "priority": c.get("priority") or "-",
+            "disease": _clean(c.get("class_name")) or "-",
+            "confidence": (f"{c['confidence'] * 100:.0f}%"
+                           if c.get("confidence") is not None else "-"),
+            "severity %": (c.get("severity_pct")
+                           if c.get("severity_pct") is not None else "-"),
+            "plant %": round(100 * c.get("plant_fraction", 0), 1),
+            "close-up": ("yes" if c.get("confirmed_by_closeup") else "-"),
+        })
+    return pd.DataFrame(rows)
+
+
+def _closeup_files():
+    return sorted(CLOSEUP_DIR.glob("*.png"))
+
+
+def _apply_closeup(cell, result, source_name):
+    sev = result.get("severity") or {}
+    level = (sev.get("level")
+             if config.SHOW_LEVELS and result.get("show_levels") else None)
+    cell.update({
+        "action": result["action"],
+        "priority": _priority(result["action"], level),
+        "reason": f"{result['reason']} (close-up: {source_name})",
+        "class_name": result.get("class_name"),
+        "display_class": result.get("display_class") or "",
+        "confidence": result.get("confidence"),
+        "affected_score": result.get("affected_score"),
+        "plant_fraction": result.get("plant_fraction", 0.0),
+        "severity_pct": sev.get("pct"),
+        "level": level,
+        "severity_text": result.get("severity_text"),
+        "confirmed_by_closeup": True,
+        "closeup_name": source_name,
+    })
+
+
+def _set_weather(temp_c, humidity_pct, wind_kmh, rain_pct):
+    st.session_state["wx_t"] = float(temp_c)
+    st.session_state["wx_h"] = float(humidity_pct)
+    st.session_state["wx_w"] = float(wind_kmh)
+    st.session_state["wx_rain"] = float(rain_pct)
+
+
+# ---------------------------------------------------------------- header
+st.markdown("<h1 style='font-size:40px;'>🌿 Smart Spray Helper</h1>",
+            unsafe_allow_html=True)
+st.markdown("<p style='font-size:22px; color:#2E7D32;'><b>"
+            "Take a photo. Know where to spray.</b></p>",
+            unsafe_allow_html=True)
+
+tab_leaf, tab_field = st.tabs(["1. Single leaf", "2. Field plan (3x3)"])
+
+
+# ---------------------------------------------------------------- tab 1
+with tab_leaf:
+    st.subheader("Check one tomato leaf")
+    up = st.file_uploader("Upload a leaf photo", type=["jpg", "jpeg", "png"],
+                          key="single_upload")
+    st.caption("Or load one of the curated demos:")
+    demo_specs = [
+        ("Healthy", "healthy"), ("Mild", "mild"),
+        ("Moderate", "moderate"), ("Severe", "severe"),
+        ("Blurry leaf", "blurry"), ("Sand (no plant)", "sand"),
+    ]
+    demo_cols = st.columns(6)
+    for (label, key), col in zip(demo_specs, demo_cols):
+        with col:
+            if st.button(label, key=f"single_demo_{key}"):
+                path = SINGLE_DIR / f"{key}.png"
+                if path.exists():
+                    st.session_state["single_bytes"] = path.read_bytes()
+                    st.session_state["single_demo_label"] = label
+                else:
+                    st.warning(f"Demo image missing: {path}")
+    st.caption("Curated demo set from held-out validation photos.")
+
+    if up is not None:
+        img_bytes = up.getvalue()
+    else:
+        img_bytes = st.session_state.get("single_bytes")
+
+    if img_bytes is None:
+        st.info("Upload a leaf photo or pick a demo to see the result.")
+    else:
+        try:
+            img = _decode(img_bytes)
+        except Exception:
+            st.error("Could not read this photo. Please try another image.")
+            st.stop()
+
+        with st.spinner("Checking your leaf..."):
             try:
-                img = _decode_bytes(_upload_bytes(up))
-                r = pipeline.analyze(img)
-            except Exception:
-                st.error("Could not read this photo. Please try another.")
+                r = _single_result(img)
+            except Exception as exc:
+                st.error(f"Could not analyse this photo: {exc}")
                 st.stop()
 
-        _show_banner(r["action"], r["action"], r["reason"])
+        action = r["action"]
+        level = None
+        sev = r.get("severity") or {}
+        if sev.get("pct") is not None and config.SHOW_LEVELS and r.get("show_levels"):
+            level = sev.get("level")
+        prio = _priority(action, level)
+        headline = f"Spray - {prio}" if action == "Spray" and prio else action
+        _banner(action, headline, r["reason"])
 
-        if r["action"] != "No plant found":
-            c1, c2, c3 = st.columns(3)
-            with c1:
-                st.metric("Top class", r["display_class"] or "-")
-            with c2:
-                st.metric("Confidence",
-                          f"{r['confidence'] * 100:.0f}%"
-                          if r["confidence"] is not None else "-")
-            with c3:
-                st.metric("Disease score",
-                          f"{r['affected_score'] * 100:.1f}%"
-                          if r["affected_score"] is not None else "-")
+        if action != "No plant found":
+            left, right = st.columns(2)
+            with left:
+                st.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB),
+                         caption="Original photo", width="stretch")
+            with right:
+                try:
+                    _, gradcam = predict.gradcam(model, img,
+                                                 r.get("class_index"))
+                    st.image(cv2.cvtColor(gradcam, cv2.COLOR_BGR2RGB),
+                             caption="Where the AI looked "
+                                     "(explanation, not a measurement)",
+                             width="stretch")
+                except Exception:
+                    st.info("Grad-CAM could not be drawn for this photo.")
 
-            sev = r.get("severity")
-            if sev is not None:
-                if sev["pct"] is not None:
-                    level = sev["level"] if r.get("show_levels") else None
-                    st.metric("Leaf area affected", f"{sev['pct']}%", level)
-                st.image(cv2.cvtColor(sev["overlay"], cv2.COLOR_BGR2RGB),
-                         caption="Severity overlay")
-                st.caption(r["severity_text"])
+            disease = ("Healthy" if "healthy" in str(
+                r.get("class_name", "")).lower()
+                else (r.get("display_class") or "-"))
+            conf_text = (f"{r['confidence'] * 100:.0f}%"
+                         if r.get("confidence") is not None else "-")
+            if action in ("Spray", "Check closer"):
+                m1, m2, m3 = st.columns(3)
+                with m1:
+                    st.metric("Disease", disease)
+                with m2:
+                    st.metric("Confidence", conf_text)
+                with m3:
+                    pct = sev.get("pct")
+                    if pct is not None:
+                        show_level = (level if config.SHOW_LEVELS
+                                      and pct > 0 else None)
+                        st.metric("Leaf area affected", f"{pct}%",
+                                  show_level)
+                    else:
+                        st.metric("Leaf area affected", "-")
+                if pct is not None and pct > 0:
+                    if config.SHOW_LEVELS and level:
+                        st.caption(f"{level}: about {pct}% of leaf area "
+                                   f"(rough colour estimate).")
+                    else:
+                        st.caption(f"About {pct}% of leaf area "
+                                   f"(rough colour estimate).")
+                elif pct == 0:
+                    st.caption("No visible lesion area; this photo needs a "
+                               "closer look before any spray decision.")
             else:
-                st.caption("Severity is measured only for Spray or Check closer.")
+                m1, m2 = st.columns(2)
+                with m1:
+                    st.metric("Disease", disease)
+                with m2:
+                    st.metric("Confidence", conf_text)
 
-            if r["action"] in ("Spray", "Check closer") and r["class_name"]:
-                _, ov = predict.gradcam(model, img, r["class_index"])
-                st.image(cv2.cvtColor(ov, cv2.COLOR_BGR2RGB),
-                         caption="Grad-CAM (where the model looked)")
-
-            if (r["action"] == "Spray" and r["class_name"]
-                    and "healthy" not in r["class_name"].lower()):
-                advice = rag.advice_for(r["class_name"])
-                if advice is None:
-                    st.info("Ask your agriculture officer.")
+            if action == "Spray":
+                if r.get("class_name") and "healthy" not in str(
+                        r["class_name"]).lower():
+                    _advice_card(r["class_name"])
                 else:
-                    st.markdown("**From the crop guide**")
-                    for ch in advice:
-                        st.markdown(ch["text"].replace("\n", "  \n"))
-                        st.markdown(f"Source: [{ch['source']}]({ch['source']})")
-                    st.caption("Use the dose on your own product label.")
-            elif r["action"] == "Check closer":
-                st.info("No pesticide advice until the photo is clearer.")
+                    st.info("No disease advice for a healthy leaf.")
+            elif action == "Check closer":
+                st.info("No pesticide advice until a closer photo confirms "
+                        "the problem.")
+            elif action == "Skip":
+                st.success("No disease detected; no spray needed.")
 
-        df = pd.DataFrame([{
-            "cell": "A1",
-            "action": r["action"],
-            "disease": r["display_class"],
-            "confidence": (round(float(r["confidence"]), 3)
-                           if r["confidence"] is not None else None),
-            "disease_score": (round(float(r["affected_score"]), 3)
-                              if r["affected_score"] is not None else None),
-            "severity %": (r["severity"]["pct"]
-                          if r.get("severity") else None),
-        }])
-        st.dataframe(df, use_container_width=True)
+            with st.expander("How this was decided"):
+                thresholds = decision.load_thresholds()
+                g = gate.check(img)
+                score = r.get("affected_score")
+                score_text = (f"{score * 100:.1f}%"
+                              if score is not None else "-")
+                conf = r.get("confidence")
+                conf_text = (f"{conf * 100:.0f}%"
+                             if conf is not None else "-")
+                st.write(f"- Plant fraction: "
+                         f"{g['plant_fraction'] * 100:.1f}% "
+                         f"(needs {gate.PLANT_MIN * 100:.0f}%).")
+                st.write(f"- Disease score (1 - P(healthy)): {score_text}")
+                st.write(f"- Skip threshold (T_LOW): "
+                         f"{thresholds['t_low'] * 100:.2f}%")
+                st.write(f"- Spray threshold (T_SPRAY): "
+                         f"{thresholds['t_spray'] * 100:.2f}%")
+                st.write(f"- Top guess confidence: {conf_text} "
+                         f"(minimum {config.CONF_MIN * 100:.0f}%).")
+                st.write(f"- Decision reason: {r['reason']}")
+                st.caption(f"Thresholds come from validation only: "
+                           f"{thresholds['source']}.")
+        else:
+            st.image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB),
+                     caption="The plant gate stopped this photo.",
+                     width="stretch")
+            with st.expander("How this was decided"):
+                g = gate.check(img)
+                st.write(f"- Plant fraction: {g['plant_fraction'] * 100:.1f}% "
+                         f"(needs {gate.PLANT_MIN * 100:.0f}%).")
+                st.write(f"- Gate reason: {g['reason']}")
+                st.caption("Soil, sand, sky and walls are not treated as disease.")
 
 
-# ---------- Results ----------
-with tabRes:
-    st.subheader("Confusion matrix (lab validation)")
-    try:
-        st.image("results/confusion_matrix.png", width='stretch')
-    except Exception:
-        st.info("confusion_matrix.png not found.")
-    st.subheader("Lab vs field accuracy")
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots()
-    ax.bar(["Lab (val)", "Field (PlantDoc)"], [0.9115, 0.2231], color=["#2E7D32", "#B71C1C"])
-    ax.set_ylabel("Accuracy")
-    ax.set_ylim(0, 1)
-    st.pyplot(fig)
-    st.caption("Field accuracy is much lower due to domain shift.")
-    st.subheader("Confidence threshold table")
-    try:
-        st.image("results/binary_threshold_table.png", width='stretch')
-    except Exception:
-        st.info("binary_threshold_table.png not found.")
+# ---------------------------------------------------------------- tab 2
+with tab_field:
+    st.subheader("Plan a 3×3 field square")
+    source = st.radio(
+        "Field photo",
+        ["Demo 1: virtual field (9 different leaves)",
+         "Demo 2: real field photo (scouting)",
+         "Upload your own"],
+        horizontal=True, key="field_source",
+    )
+
+    field_bytes = None
+    if source.startswith("Demo 1"):
+        if FIELD_DEMO_1.exists():
+            field_bytes = _read_bytes(FIELD_DEMO_1)
+            st.caption("Curated demo set from held-out validation photos.")
+        else:
+            st.warning("Demo 1 image is missing. Run make_demo_set.py.")
+    elif source.startswith("Demo 2"):
+        if FIELD_DEMO_2.exists():
+            field_bytes = _read_bytes(FIELD_DEMO_2)
+            st.caption("Wide photos are for scouting only. Squares marked "
+                       "Check closer need a close-up.")
+        else:
+            st.warning("Demo 2 image is missing. Run make_demo_set.py.")
+    else:
+        up_field = st.file_uploader(
+            "Upload a field photo", type=["jpg", "jpeg", "png"],
+            key="field_upload")
+        if up_field is not None:
+            field_bytes = up_field.getvalue()
+
+    with st.expander("Assumptions (assumptions, not measurements)"):
+        a1, a2, a3 = st.columns(3)
+        with a1:
+            sec_move = st.number_input("Seconds to move across one square",
+                                       min_value=1, max_value=120, value=10,
+                                       step=1, key="field_move")
+        with a2:
+            sec_spray = st.number_input("Seconds to spray one square",
+                                        min_value=1, max_value=300, value=15,
+                                        step=1, key="field_spray")
+        with a3:
+            litres_per_square = st.number_input(
+                "Litres per sprayed square (full label dose)",
+                min_value=0.05, max_value=5.0, value=0.5, step=0.05,
+                key="field_litres")
+        price_text = st.text_input("Price per litre (optional)", value="",
+                                   placeholder="Leave blank to hide money saved",
+                                   key="field_price")
+        price = None
+        if price_text.strip():
+            try:
+                price = float(price_text)
+            except ValueError:
+                st.warning("Price must be a number; money saved is hidden.")
+        st.caption("These are assumptions, not measurements. Every sprayed "
+                   "square gets the full label dose; severity only sets "
+                   "priority.")
+
+    with st.expander("Weather check"):
+        b1, b2, b3 = st.columns(3)
+        b1.button("Calm morning", key="wx_calm",
+                  on_click=_set_weather, args=(24.0, 65.0, 6.0, 5.0))
+        b2.button("Windy afternoon", key="wx_windy",
+                  on_click=_set_weather, args=(30.0, 50.0, 22.0, 10.0))
+        b3.button("Hot and dry", key="wx_hot",
+                  on_click=_set_weather, args=(34.0, 30.0, 8.0, 0.0))
+        w1, w2, w3, w4 = st.columns(4)
+        with w1:
+            temp_c = st.number_input("Temperature (C)", min_value=-10.0,
+                                     max_value=55.0, value=28.0, step=1.0,
+                                     key="wx_t")
+        with w2:
+            humidity = st.number_input("Humidity (%)", min_value=0.0,
+                                       max_value=100.0, value=55.0, step=1.0,
+                                       key="wx_h")
+        with w3:
+            wind = st.number_input("Wind (km/h)", min_value=0.0,
+                                   max_value=100.0, value=8.0, step=1.0,
+                                   key="wx_w")
+        with w4:
+            rain = st.number_input("Rain chance (%)", min_value=0.0,
+                                   max_value=100.0, value=10.0, step=1.0,
+                                   key="wx_rain")
+        wres = check_weather(temp_c, humidity, wind, rain)
+        weather_ok = wres["decision"].startswith("GO")
+        weather_verdict = ("OK to spray (check the label)" if weather_ok
+                           else "WAIT")
+        if weather_ok:
+            st.success(f"**{weather_verdict}**")
+        else:
+            st.error(f"**{weather_verdict}**")
+        for rule in wres["why"]:
+            if rule.get("url"):
+                st.write(f"- {rule['text']}  "
+                         f"Source: [{rule['source']}]({rule['url']})")
+            else:
+                st.write(f"- {rule['text']}  Source: {rule['source']}")
+        for note in wres.get("notes", []):
+            st.info(note)
+        st.caption("The product label always overrides these rules.")
+
+    if field_bytes is None:
+        st.info("Pick a demo or upload a field photo to see the plan.")
+    else:
+        try:
+            field_img = _decode(field_bytes)
+        except Exception:
+            st.error("Could not read this field photo. Please try another.")
+            st.stop()
+
+        field_key = hashlib.md5(
+            source.encode() + field_bytes).hexdigest()
+
+        if st.session_state.get("field_key") != field_key:
+            with st.spinner("Checking each square..."):
+                try:
+                    cells = _analyze_grid(field_img)
+                except Exception as exc:
+                    st.error(f"Could not analyse this field photo: {exc}")
+                    st.stop()
+            st.session_state["field_key"] = field_key
+            st.session_state["field_cells"] = cells
+        else:
+            cells = st.session_state["field_cells"]
+
+        grid = _grid_from_cells(cells)
+        result = field_sim.compare(
+            grid, sec_move=int(sec_move), sec_spray=int(sec_spray),
+            litres_per_cell=float(litres_per_square))
+
+        counts = pd.Series([c["action"] for c in cells]).value_counts()
+        sprayed = int(counts.get("Spray", 0))
+        checked = int(counts.get("Check closer", 0))
+        skipped = int(counts.get("Skip", 0))
+        no_plant = int(counts.get("No plant found", 0))
+
+        if sprayed:
+            banner_action = "Spray"
+            headline = f"Spray {sprayed} of 9 squares"
+            parts = []
+            if checked:
+                parts.append(f"{checked} "
+                             f"{'needs' if checked == 1 else 'need'} a closer look")
+            if skipped:
+                parts.append(f"{skipped} skipped")
+            if no_plant:
+                parts.append(f"{no_plant} no plant")
+            reason = (", ".join(parts) + f". Weather: {weather_verdict}.")
+        elif checked:
+            banner_action = "Check closer"
+            headline = (f"{checked} square needs a closer look" if checked == 1
+                        else f"{checked} squares need a closer look")
+            reason = (f"No square reached the spray threshold yet. "
+                      f"Weather: {weather_verdict}.")
+        else:
+            banner_action = "Skip"
+            headline = "No spraying needed"
+            reason = (f"No plant found in any square." if no_plant == 9 else
+                      f"All plant squares are below the skip threshold. "
+                      f"Weather: {weather_verdict}.")
+        _banner(banner_action, headline, reason)
+
+        notice = st.session_state.pop("field_notice", None)
+        if notice:
+            st.success(notice)
+
+        st.image(cv2.cvtColor(_draw_field(field_img, cells),
+                              cv2.COLOR_BGR2RGB), width="stretch")
+        st.caption("Colours: red = Spray, green = Skip, amber = Check closer, "
+                   "grey = No plant. * = confirmed by close-up. "
+                   "Disease names are not shown on the map.")
+
+        with st.expander("Square details"):
+            st.dataframe(_cells_table(cells), width="stretch",
+                         hide_index=True)
+
+        check_cells = [c for c in cells if c["action"] == "Check closer"]
+        if check_cells:
+            st.subheader("Close-up check")
+            st.caption("A wide photo is for scouting. Confirm uncertain "
+                       "squares with one close-up leaf photo.")
+            for cell in check_cells:
+                with st.expander(f"Take a closer look at {cell['name']}"):
+                    st.write(cell["reason"])
+                    up_close = st.file_uploader(
+                        f"Upload a close-up for {cell['name']}",
+                        type=["jpg", "jpeg", "png"],
+                        key=f"cu_upload_{field_key}_{cell['name']}")
+                    if up_close is not None:
+                        if st.button(f"Use this close-up for {cell['name']}",
+                                     key=f"cu_use_up_{field_key}_{cell['name']}"):
+                            try:
+                                close_img = _decode(up_close.getvalue())
+                                close_r = _single_result(close_img)
+                                _apply_closeup(cell, close_r, "uploaded close-up")
+                                st.session_state["field_cells"] = cells
+                                st.session_state["field_notice"] = (
+                                    f"{cell['name']} updated from close-up: "
+                                    f"{close_r['action']}.")
+                                st.rerun()
+                            except Exception:
+                                st.error("Could not read that close-up. "
+                                         "Please try another.")
+                    if st.button("Use demo close-up",
+                                 key=f"cu_demo_{field_key}_{cell['name']}"):
+                        files = _closeup_files()
+                        if not files:
+                            st.warning("No demo close-ups found. "
+                                       "Run make_demo_set.py.")
+                        else:
+                            idx = st.session_state.get("demo_closeup_idx", 0)
+                            path = files[idx % len(files)]
+                            st.session_state["demo_closeup_idx"] = idx + 1
+                            close_img = cv2.imread(str(path))
+                            close_r = _single_result(close_img)
+                            _apply_closeup(cell, close_r, path.name)
+                            st.session_state["field_cells"] = cells
+                            st.session_state["field_notice"] = (
+                                f"{cell['name']} updated from close-up: "
+                                f"{close_r['action']}.")
+                            st.rerun()
+        else:
+            st.success("No squares need a closer look.")
+
+        st.subheader("Regular vs our targeted plan")
+        a = result["A"]
+        b = result["B"]
+        a_min = a["seconds"] / 60.0
+        b_min = b["seconds"] / 60.0
+        diff_l = round(a["litres"] - b["litres"], 2)
+        diff_pct = (round(100 * diff_l / a["litres"], 1)
+                    if a["litres"] else 0.0)
+        diff_min = (a["seconds"] - b["seconds"]) / 60.0
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("<div class='card'>", unsafe_allow_html=True)
+            st.markdown("**Regular spraying (Mode A)**")
+            st.write(f"9 squares · {a['litres']:.2f} L · {a_min:.1f} min")
+            st.markdown("</div>", unsafe_allow_html=True)
+        with c2:
+            st.markdown("<div class='card'>", unsafe_allow_html=True)
+            st.markdown("**Our targeted spraying (Mode B)**")
+            st.write(f"{sprayed} squares sprayed · {b['litres']:.2f} L · "
+                     f"{b_min:.1f} min")
+            st.markdown("</div>", unsafe_allow_html=True)
+        st.markdown(f"**Difference:** {diff_l:.2f} litres less "
+                    f"({diff_pct:.1f}%), {diff_min:.1f} minutes less.")
+        if price is not None:
+            st.write(f"Money saved: {diff_l * price:.2f} "
+                     f"(at {price:.2f} per litre).")
+
+        if checked:
+            worst_l = b["litres"] + checked * float(litres_per_square)
+            worst_min = (b["seconds"] + checked * int(sec_spray)) / 60.0
+            pending_text = (f"Pending: {checked} square needs a closer look."
+                            if checked == 1 else
+                            f"Pending: {checked} squares need a closer look.")
+            st.info(f"{pending_text} "
+                    f"Best case (all healthy): {b['litres']:.2f} L, "
+                    f"{b_min:.1f} min. Worst case (all need spraying): "
+                    f"{worst_l:.2f} L, {worst_min:.1f} min.")
+        else:
+            worst_l, worst_min = None, None
+
+        labels = ["A: spray all", "B: targeted"]
+        litres = [a["litres"], b["litres"]]
+        minutes = [a_min, b_min]
+        if checked:
+            labels.append("B: all pending spray")
+            litres.append(worst_l)
+            minutes.append(worst_min)
+        fig, axes = plt.subplots(1, 2, figsize=(8, 3))
+        axes[0].bar(labels, litres, color=["#B71C1C", "#2E7D32", "#A5D6A7"][:len(labels)])
+        axes[0].set_title("Litres")
+        axes[0].tick_params(axis="x", labelsize=8)
+        axes[1].bar(labels, minutes, color=["#B71C1C", "#2E7D32", "#A5D6A7"][:len(labels)])
+        axes[1].set_title("Minutes")
+        axes[1].tick_params(axis="x", labelsize=8)
+        for ax in axes:
+            ax.spines[["top", "right"]].set_visible(False)
+        st.pyplot(fig)
+        plt.close(fig)
+
+        st.subheader("Route comparison")
+        route_labels = {}
+        for c in cells:
+            txt = c["action"]
+            if c["action"] == "Spray" and c.get("priority"):
+                txt += f"\n{c['priority']}"
+            route_labels[(c["row"], c["col"])] = txt
+        fig_a = field_sim.draw(
+            grid, a, f"Mode A: spray all - {a['litres']:.2f} L, "
+                     f"{a_min:.1f} min", labels=route_labels)
+        fig_b = field_sim.draw(
+            grid, b, f"Mode B: targeted - {b['litres']:.2f} L, "
+                     f"{b_min:.1f} min", labels=route_labels)
+        rc1, rc2 = st.columns(2)
+        rc1.pyplot(fig_a)
+        rc2.pyplot(fig_b)
+        plt.close(fig_a)
+        plt.close(fig_b)
+        st.caption("Solid blue arrows = nozzle ON. Dashed grey arrows = "
+                   "nozzle OFF.")
+
+        st.subheader("Route steps")
+        steps = []
+        for i, (r, c) in enumerate(b["route"]):
+            cell = next(x for x in cells
+                        if x["row"] == r and x["col"] == c)
+            on = b["nozzle_on"][i]
+            suffix = f" ({cell['action']}"
+            if on and cell.get("priority"):
+                suffix += f" - {cell['priority']}"
+            suffix += ")"
+            steps.append(f"{i + 1}. {cell['name']} - nozzle "
+                         f"{'ON' if on else 'OFF'}{suffix}")
+        for step in steps:
+            st.write(step)
+
+        plan_rows = []
+        for i, (r, c) in enumerate(b["route"]):
+            cell = next(x for x in cells
+                        if x["row"] == r and x["col"] == c)
+            plan_rows.append({
+                "square": cell["name"],
+                "decision": cell["action"],
+                "priority": cell.get("priority") or "",
+                "disease": _clean(cell.get("class_name")),
+                "confidence": cell.get("confidence"),
+                "severity %": cell.get("severity_pct"),
+                "litres": (float(litres_per_square)
+                           if cell["action"] == "Spray" else 0.0),
+                "route_order": i + 1,
+                "nozzle": "ON" if b["nozzle_on"][i] else "OFF",
+                "confirmed_by_closeup": bool(cell.get("confirmed_by_closeup")),
+                "reason": cell["reason"],
+            })
+        plan_df = pd.DataFrame(plan_rows)
+        st.download_button(
+            "Download spray_plan.csv",
+            plan_df.to_csv(index=False).encode(),
+            "spray_plan.csv", "text/csv",
+        )
+
+        with st.expander("Answer key (presenter only)"):
+            if source.startswith("Demo 1") and MANIFEST.exists():
+                key = pd.read_csv(MANIFEST)
+                model_rows = pd.DataFrame([{
+                    "square": c["name"],
+                    "model decision": c["action"],
+                    "model priority": c.get("priority") or "",
+                } for c in cells])
+                key = key.merge(model_rows, on="square", how="left")
+                key["match"] = np.where(
+                    key["decision"] == key["model decision"], "yes", "no")
+                key["true class"] = key["true class"].map(_clean)
+                st.dataframe(key, width="stretch", hide_index=True)
+                st.caption("True classes come from the held-out validation "
+                           "folder. The model decisions are the live pipeline "
+                           "results, not hard-coded labels.")
+            else:
+                st.info("The answer key is only for Demo 1.")
