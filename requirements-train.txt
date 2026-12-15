@@ -1,0 +1,7 @@
+# Training and evaluation extras. The deployed demo does not need these.
+-r requirements.txt
+scikit-learn
+seaborn
+pyyaml
+ultralytics
+kaggle

@@ -5,16 +5,8 @@ eval_rag.py. `advice_for()` reads the matching guide section directly so the
 shown excerpt is always about the predicted disease (the big NIPHM PDF has
 mixed sections, and vector search alone sometimes returned the wrong one).
 """
-import os, json, uuid
+import uuid
 from pathlib import Path
-
-from qdrant_client import QdrantClient
-from qdrant_client.models import (
-    Distance, VectorParams, SparseVectorParams, PointStruct,
-    SparseVector, Prefetch, FusionQuery, Fusion, Modifier,
-    Filter, FieldCondition, MatchValue,
-)
-from fastembed import TextEmbedding, SparseTextEmbedding
 
 DOCS_DIR = "docs"
 DB_PATH = "qdrant_db"
@@ -51,6 +43,7 @@ _client = None
 
 def _embedders():
     """Load the embedding models only when the hybrid index is used."""
+    from fastembed import TextEmbedding, SparseTextEmbedding
     global _dense, _sparse
     if _dense is None:
         _dense = TextEmbedding(model_name=DENSE_MODEL)
@@ -59,6 +52,7 @@ def _embedders():
 
 
 def client():
+    from qdrant_client import QdrantClient
     global _client
     if _client is None:
         try:
@@ -102,6 +96,10 @@ def _read_docs():
 
 
 def build_index(force=False):
+    from qdrant_client.models import (
+        Distance, VectorParams, SparseVectorParams, PointStruct,
+        SparseVector, Modifier,
+    )
     c = client()
     collections = [x.name for x in c.get_collections().collections]
     if COLLECTION in collections and not force:
@@ -144,12 +142,16 @@ def _dense_vec(q):
 
 
 def _sparse_vec(q):
+    from qdrant_client.models import SparseVector
     _, sparse = _embedders()
     sv = list(sparse.embed([q]))[0]
     return SparseVector(indices=sv.indices.tolist(), values=sv.values.tolist())
 
 
 def search(query, k=5, mode="hybrid", doc=None):
+    from qdrant_client.models import (
+        Filter, FieldCondition, MatchValue, Prefetch, FusionQuery, Fusion,
+    )
     c = client()
     # ensure index
     try:

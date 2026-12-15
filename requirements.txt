@@ -1,13 +1,9 @@
-tensorflow
-numpy
-opencv-python
-matplotlib
-seaborn
-scikit-learn
-pillow
-streamlit
-qdrant-client[fastembed]
-kaggle
-requests
-beautifulsoup4
-pypdf
+# Runtime dependencies for the Streamlit demo.
+# Streamlit Community Cloud installs this file.
+streamlit==1.67.0
+tensorflow==2.22.0
+keras==3.16.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+matplotlib==3.11.2
+pandas==3.1.1

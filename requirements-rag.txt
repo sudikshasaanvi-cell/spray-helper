@@ -1,0 +1,5 @@
+# Optional dependencies for the Qdrant hybrid search / index builder.
+# The Streamlit app only uses rag.advice_for(), which reads docs/ directly
+# and does not need these packages.
+-r requirements.txt
+qdrant-client[fastembed]==1.20.0
