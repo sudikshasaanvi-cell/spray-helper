@@ -1,0 +1,20 @@
+{
+  "seed": 100,
+  "classes": [
+    [
+      "Tomato___Leaf_Mold",
+      "Tomato___Septoria_leaf_spot",
+      "Tomato___Tomato_Yellow_Leaf_Curl_Virus"
+    ],
+    [
+      "Tomato___Late_blight",
+      "Tomato___healthy",
+      "Tomato___Tomato_mosaic_virus"
+    ],
+    [
+      "Tomato___healthy",
+      "Tomato___Spider_mites Two-spotted_spider_mite",
+      "Tomato___healthy"
+    ]
+  ]
+}
