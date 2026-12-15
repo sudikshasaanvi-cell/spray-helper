@@ -1,0 +1,10 @@
+square,file,true class,decision,severity %,priority
+A1,samples/demo/tiles/A1.png,Tomato___healthy,Skip,,
+A2,samples/demo/tiles/A2.png,Tomato___Leaf_Mold,Spray,1.6,Monitor
+A3,samples/demo/tiles/A3.png,Tomato___Leaf_Mold,Spray,65.5,Urgent
+B1,samples/demo/tiles/B1.png,Tomato___healthy,Skip,,
+B2,samples/demo/tiles/B2.png,no plant,No plant found,,
+B3,samples/demo/tiles/B3.png,Tomato___Early_blight,Spray,20.9,Soon
+C1,samples/demo/tiles/C1.png,Tomato___Tomato_Yellow_Leaf_Curl_Virus,Check closer,0.0,
+C2,samples/demo/tiles/C2.png,Tomato___Leaf_Mold,Spray,69.3,Urgent
+C3,samples/demo/tiles/C3.png,Tomato___Septoria_leaf_spot,Spray,14.5,Soon

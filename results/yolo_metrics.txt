@@ -1,0 +1,11 @@
+YOLOv8n tomato leaf detector - TEST split
+weights: model/yolo_best.pt
+device: mps, imgsz: 640, epochs: 50
+precision: 0.5383
+recall: 0.4894
+mAP50: 0.5113
+mAP50-95: 0.2681
+
+per class mAP50-95:
+  healthy_leaf: 0.2040
+  affected_leaf: 0.3321
