@@ -1,172 +1,227 @@
-"""Whole-field mode: split one photo into a 3x3 grid and decide spray per cell."""
-import os, sys
+"""Whole-field mode: split one photo into a grid and decide per cell.
+
+Every cell uses the same pipeline as a single-leaf photo:
+gate -> classify -> decision -> severity (only for Spray / Check closer).
+A cell is never marked Spray just because it contains vegetation.
+"""
+import os
+import sys
+
 import cv2
 import numpy as np
 
-from severity import leaf_mask
+import decision
 import field_sim
+import gate
+import pipeline
 import predict
+from severity import estimate_severity
 
-EXG_MIN = 20       # assumption: ExG threshold for vegetation
-VEG_MIN = 0.20     # assumption: minimum vegetation fraction in a tile/sub-crop
-BLUR_MIN = 100.0   # assumption: Laplacian variance below this => blurry
-F_SPRAY_DEFAULT = 0.5
-F_SKIP_DEFAULT = 0.15
+BLUR_SOFT_NOTE = 60.0  # assumption: soft squares are reported, not rejected
+SUBGRID = 3            # assumption: 3x3 close-ups inside each field square
+F_CHECK_MIN = 0.25     # assumption: 25% of close-ups asking for a closer look
 
-# Strictness presets: (T_AFFECTED, F_SPRAY, F_SKIP)
+# Strictness presets: (F_SPRAY, F_CHECK)
 STRICTNESS = {
-    "cautious": (0.85, 0.60, 0.10),
-    "balanced": (0.80, 0.50, 0.15),
-    "fewer": (0.50, 0.30, 0.30),
+    "cautious": (0.60, 0.40),
+    "balanced": (0.50, 0.25),
+    "fewer": (0.30, 0.10),
 }
 
 
-def _clean(name):
-    if not name:
-        return ""
-    return name.split("___")[-1].replace("_", " ").strip()
+def _sub_boxes(h, w, n=SUBGRID):
+    """Split a tile into n x n boxes without dropping the last row/column."""
+    ys = [round(i * h / n) for i in range(n + 1)]
+    xs = [round(i * w / n) for i in range(n + 1)]
+    for r in range(n):
+        for c in range(n):
+            yield r, c, xs[c], ys[r], xs[c + 1], ys[r + 1]
 
 
-def _veg_mask(tile):
-    b, g, r = cv2.split(tile)
-    exg = 2 * g.astype("int16") - r.astype("int16") - b.astype("int16")
-    veg = (exg > EXG_MIN).astype("uint8") * 255
-    veg = cv2.morphologyEx(veg, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    return veg
+def _severity_for(tile, sub_results, show_levels):
+    """Measure severity on the tile; fall back to the strongest sub-crop."""
+    sev = estimate_severity(tile)
+    if sev["pct"] is None and sub_results:
+        best = max(sub_results, key=lambda x: x["affected_score"])
+        sev = estimate_severity(best["img"])
+    return {
+        "pct": sev["pct"],
+        "level": sev["level"] if show_levels else None,
+        "text": pipeline.severity_text(sev, show_levels),
+    }
 
 
-def _affected_score(img_bgr):
-    model, names = predict.load()
-    rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-    resized = cv2.resize(rgb, (160, 160))
-    arr = np.expand_dims(resized.astype("float32"), 0)
-    from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
-    arrp = preprocess_input(arr.copy())
-    probs = model.predict(arrp, verbose=0)[0]
-    healthy_idx = None
-    for i, nm in enumerate(names):
-        if "healthy" in nm.lower():
-            healthy_idx = i
-            break
-    if healthy_idx is None:
-        return 0.5
-    return 1.0 - float(probs[healthy_idx])
+def _analyze_tile(tile, name, bbox, strictness="balanced"):
+    """Run the one pipeline on a field square and return a cell record."""
+    F_SPRAY, F_CHECK = STRICTNESS.get(strictness, STRICTNESS["balanced"])
+    gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY)
+    blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    g = gate.check(tile)
 
+    cell = {
+        "name": name,
+        "row": bbox[1],
+        "col": bbox[0],
+        "bbox": (bbox[0], bbox[1], bbox[2], bbox[3]),
+        "status": "healthy",
+        "display_status": "No plant found",
+        "reason": g["reason"],
+        "class": None,
+        "confidence": None,
+        "severity": None,
+        "level": None,
+        "severity_text": None,
+        "veg_fraction": g["plant_fraction"],
+        "subcrops_used": 0,
+        "f": None,
+        "blur_var": round(blur_var, 1),
+        "next_step": "",
+        "spray_votes": 0,
+        "check_votes": 0,
+        "skip_votes": 0,
+    }
+    if not g["ok"]:
+        return cell
 
-def _subcrop_decisions(tile, T, F_SPRAY, F_SKIP):
-    h, w = tile.shape[:2]
-    th, tw = h // 3, w // 3
-    used = 0
-    affected = 0
-    for r in range(3):
-        for c in range(3):
-            sub = tile[r*th:(r+1)*th, c*tw:(c+1)*tw]
-            vm = _veg_mask(sub)
-            frac = np.count_nonzero(vm) / (sub.shape[0] * sub.shape[1])
-            if frac < VEG_MIN:
-                continue
-            kernel = np.ones((11, 11), np.uint8)
-            dil = cv2.dilate(vm, kernel, iterations=1)
-            clean = sub.copy()
-            clean[dil == 0] = (175, 175, 175)
-            sc = _affected_score(clean)
-            used += 1
-            if sc >= T:
-                affected += 1
-    if used == 0:
-        return None, 0, 0
-    f = affected / used
-    return f, used, affected
+    # Clarity is recorded for diagnostics only. A soft photo never blocks a
+    # decision by itself: the model already asks for a closer look when unsure.
+
+    # Whole-square decision first. Close-ups can confirm it, but a disagreement
+    # becomes "Check closer" instead of turning into a false Spray.
+    names, probs = predict.predict_probs_batch([tile])
+    tile_d = decision.decide(probs[0], names)
+
+    # Gate every close-up first, then classify them as one batch.
+    specs, imgs = [], []
+    for r, c, x0, y0, x1, y1 in _sub_boxes(tile.shape[0], tile.shape[1]):
+        sub = tile[y0:y1, x0:x1]
+        if sub.size == 0 or not gate.check(sub)["ok"]:
+            continue
+        specs.append((r, c, x0, y0, x1, y1, sub))
+        imgs.append(sub)
+
+    if not imgs:
+        # No close-up had enough leaf. Use the whole-square decision, but never
+        # spray without close-up confirmation.
+        action = "Skip" if tile_d["action"] == "Skip" else "Check closer"
+        cell.update({
+            "status": "healthy" if action == "Skip" else "retake",
+            "display_status": action,
+            "reason": ("Whole square is below the skip threshold; close-ups "
+                       "had too little leaf to confirm."
+                       if action == "Skip" else
+                       "Whole square needs a closer look; close-ups had too "
+                       "little leaf to confirm a spray."),
+            "confidence": tile_d["confidence"],
+            "affected_score": tile_d["affected_score"],
+            "subcrops_used": 0,
+            "next_step": ("Take a close-up of a leaf in this square."
+                          if action == "Check closer" else ""),
+        })
+        if action == "Check closer":
+            quality = pipeline.severity_quality()
+            sev = _severity_for(tile, [], quality["show_levels"])
+            cell.update({"severity": sev["pct"], "level": sev["level"],
+                         "severity_text": sev["text"]})
+        return cell
+
+    class_names, probs = predict.predict_probs_batch(imgs)
+    results = []
+    for spec, p in zip(specs, probs):
+        d = decision.decide(p, class_names)
+        r, c, x0, y0, x1, y1, sub = spec
+        results.append({
+            "row": r, "col": c, "img": sub,
+            "action": d["action"], "reason": d["reason"],
+            "affected_score": d["affected_score"],
+            "confidence": d["confidence"],
+            "class": d["top_class"],
+        })
+
+    spray = [x for x in results if x["action"] == "Spray"]
+    check = [x for x in results if x["action"] == "Check closer"]
+    skip = [x for x in results if x["action"] == "Skip"]
+    used = len(results)
+    f_spray = len(spray) / used
+    f_check = len(check) / used
+
+    # Spray only when the whole square and enough close-ups both say Spray.
+    if tile_d["action"] == "Spray" and f_spray >= F_SPRAY:
+        action = "Spray"
+        status = "infected"
+        reason = (f"Whole square and {len(spray)} of {used} close-ups say "
+                  f"Spray ({f_spray * 100:.0f}% >= {F_SPRAY * 100:.0f}%).")
+        next_step = "Spray this square."
+    elif tile_d["action"] != "Skip" or spray or f_check >= F_CHECK:
+        action = "Check closer"
+        status = "retake"
+        reason = (f"Whole square says {tile_d['action']}; {len(spray)} of "
+                  f"{used} close-ups say Spray. Taking a closer look.")
+        next_step = "Take a close-up of a leaf in this square."
+    else:
+        action = "Skip"
+        status = "healthy"
+        reason = (f"Whole square and all {used} close-ups are below the skip "
+                  f"threshold; no clear disease.")
+        next_step = ""
+
+    # A soft photo no longer becomes Retake. If the model wants a closer look,
+    # the normal decision above already says Check closer.
+
+    best = max(results, key=lambda x: x["affected_score"])
+    cell.update({
+        "status": status,
+        "display_status": action,
+        "reason": reason,
+        "class": best["class"] if action != "Skip" else None,
+        "confidence": round(float(max(best["confidence"],
+                                      tile_d["confidence"])), 6),
+        "affected_score": round(float(max(best["affected_score"],
+                                          tile_d["affected_score"])), 6),
+        "tile_action": tile_d["action"],
+        "subcrops_used": used,
+        "f": round(float(f_spray), 3),
+        "next_step": next_step,
+        "spray_votes": len(spray),
+        "check_votes": len(check),
+        "skip_votes": len(skip),
+    })
+
+    if action in ("Spray", "Check closer"):
+        quality = pipeline.severity_quality()
+        sev = _severity_for(tile, results, quality["show_levels"])
+        cell.update({
+            "severity": sev["pct"],
+            "level": sev["level"],
+            "severity_text": sev["text"],
+        })
+    return cell
 
 
 def analyze_field(img_bgr, rows=3, cols=3, strictness="balanced"):
-    T, F_SPRAY, F_SKIP = STRICTNESS.get(strictness, STRICTNESS["balanced"])
     h, w = img_bgr.shape[:2]
-    th = h // rows
-    tw = w // cols
-
-    grid = []
-    cells = []
+    grid, cells = [], []
     for r in range(rows):
         g_row = []
         for c in range(cols):
-            y0 = r * th
-            x0 = c * tw
-            y1 = (r + 1) * th if r < rows - 1 else h
-            x1 = (c + 1) * tw if c < cols - 1 else w
+            y0 = round(r * h / rows)
+            x0 = round(c * w / cols)
+            y1 = round((r + 1) * h / rows)
+            x1 = round((c + 1) * w / cols)
             tile = img_bgr[y0:y1, x0:x1]
-
             name = chr(ord("A") + r) + str(c + 1)
-            tile_px = tile.shape[0] * tile.shape[1]
-            veg = _veg_mask(tile)
-            veg_px = int(np.count_nonzero(veg))
-            veg_fraction = veg_px / tile_px if tile_px else 0.0
-
-            gray = cv2.cvtColor(tile, cv2.COLOR_BGR2GRAY)
-            blur_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
-
-            if blur_var < BLUR_MIN:
-                status = "retake"
-                reason = "blurry photo"
-                decision = "Retake"
-                f = None
-                used = 0
-            elif veg_fraction < VEG_MIN:
-                status = "healthy"
-                reason = "No crop here - skip"
-                decision = "No crop - skip"
-                f = None
-                used = 0
+            cell = _analyze_tile(tile, name, (x0, y0, x1, y1),
+                                 strictness=strictness)
+            cell["row"] = r
+            cell["col"] = c
+            if cell["display_status"] == "Spray":
+                g_row.append(("infected", cell["level"]))
+            elif cell["display_status"] in ("Check closer", "Retake"):
+                g_row.append(("retake", None))
             else:
-                f, used, aff = _subcrop_decisions(tile, T, F_SPRAY, F_SKIP)
-                if f is None:
-                    status = "healthy"
-                    reason = "No crop here - skip"
-                    decision = "No crop - skip"
-                elif f >= F_SPRAY:
-                    status = "infected"
-                    reason = ""
-                    decision = "Spray"
-                elif f <= F_SKIP:
-                    status = "healthy"
-                    reason = "no clear disease"
-                    decision = "Skip"
-                else:
-                    status = "healthy"
-                    reason = "watch"
-                    decision = "Watch"
-
-            if status == "retake":
-                cell_tuple = ("retake", None)
-            elif status == "healthy":
-                cell_tuple = ("healthy", None)
-            else:
-                cell_tuple = ("infected", "Moderate")
-
-            g_row.append(cell_tuple)
-            next_step = ""
-            if decision in ("Spray", "Retake", "Watch"):
-                next_step = "Take a close-up of a leaf in this square"
-            cells.append({
-                "name": name,
-                "row": r,
-                "col": c,
-                "bbox": (x0, y0, x1, y1),
-                "status": status,
-                "display_status": decision,
-                "reason": reason,
-                "class": None,
-                "confidence": None,
-                "severity": None,
-                "level": "Moderate" if status == "infected" else None,
-                "veg_fraction": round(float(veg_fraction), 3),
-                "f": (round(float(f), 3) if f is not None else None),
-                "subcrops_used": used,
-                "blur_var": round(blur_var, 1),
-                "next_step": next_step,
-            })
+                g_row.append(("healthy", None))
+            cells.append(cell)
         grid.append(g_row)
-
     result = field_sim.compare(grid)
     return grid, cells, result
 
@@ -182,13 +237,12 @@ def draw_field_map(img_bgr, cells, rows, cols):
         "Spray": (0, 0, 255),
         "Retake": (0, 255, 255),
         "Skip": (0, 255, 0),
-        "Watch": (0, 165, 255),
-        "No crop - skip": (180, 180, 180),
+        "Check closer": (0, 165, 255),
+        "No plant found": (180, 180, 180),
     }
     for cell in cells:
         x0, y0, x1, y1 = cell["bbox"]
-        disp = cell.get("display_status", cell["status"])
-        color = color_map.get(disp, (200, 200, 200))
+        color = color_map.get(cell["display_status"], (200, 200, 200))
         cv2.rectangle(overlay, (x0, y0), (x1, y1), color, -1)
     out = cv2.addWeighted(overlay, 0.35, out, 0.65, 0)
 
@@ -199,49 +253,32 @@ def draw_field_map(img_bgr, cells, rows, cols):
         x = c * tw
         cv2.line(out, (x, 0), (x, h), (255, 255, 255), 2)
 
+    short = {"No plant found": "No plant", "Check closer": "Check",
+             "Retake": "Retake", "Spray": "Spray", "Skip": "Skip"}
     for cell in cells:
         x0, y0, x1, y1 = cell["bbox"]
         cx = x0 + 8
         cy = y0 + 22
-        disp = cell.get("display_status", cell["status"])
-        short = disp
-        if disp == "No crop - skip":
-            short = "No crop"
-        label1 = f"{cell['name']} {short}"
-        cv2.putText(out, label1, (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 3, cv2.LINE_AA)
-        cv2.putText(out, label1, (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
+        label = f"{cell['name']} {short.get(cell['display_status'], '')}"
+        cv2.putText(out, label, (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                    (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(out, label, (cx, cy), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                    (255, 255, 255), 1, cv2.LINE_AA)
     return out
 
 
 def recommendation_text(cells, result):
-    spray = []
-    skip = []
-    watch = []
-    retake = []
-    nocrop = []
+    groups = {"Spray": [], "Skip": [], "Check closer": [],
+              "Retake": [], "No plant found": []}
     for cell in cells:
-        name = cell["name"]
-        disp = cell.get("display_status", cell["status"])
-        if disp == "Spray":
-            spray.append(name)
-        elif disp == "Skip":
-            skip.append(name)
-        elif disp == "Watch":
-            watch.append(name)
-        elif disp == "Retake":
-            retake.append(name)
-        else:
-            nocrop.append(name)
+        groups.setdefault(cell["display_status"], []).append(cell["name"])
     lines = []
-    lines.append("Spray: " + (", ".join(spray) if spray else "none"))
-    lines.append("Skip: " + (", ".join(skip) if skip else "none"))
-    if watch:
-        lines.append("Watch: " + ", ".join(watch))
-    if retake:
-        lines.append("Retake photo: " + ", ".join(retake))
-    if nocrop:
-        lines.append("No crop: " + ", ".join(nocrop))
-    lines.append(f"Pesticide: Mode A {result['A']['litres']} L, Mode B {result['B']['litres']} L, saved {result['litres_saved_pct']}% (assumptions shown)")
+    for key in ("Spray", "Skip", "Check closer", "Retake", "No plant found"):
+        names = groups.get(key, [])
+        lines.append(f"{key}: " + (", ".join(names) if names else "none"))
+    lines.append(f"Pesticide: Mode A {result['A']['litres']} L, "
+                 f"Mode B {result['B']['litres']} L, saved "
+                 f"{result['litres_saved_pct']}% (assumptions shown)")
     return "\n".join(lines)
 
 
@@ -259,12 +296,10 @@ if __name__ == "__main__":
     os.makedirs("results", exist_ok=True)
     cv2.imwrite("results/field_map.png", out)
     for c in cells:
-        print(f"{c['name']}: veg={c['veg_fraction']} f={c['f']} subcrops={c['subcrops_used']} decision={c['display_status']} reason={c['reason']}")
-    spray = sum(1 for c in cells if c["display_status"] == "Spray")
-    skip = sum(1 for c in cells if c["display_status"] == "Skip")
-    watch = sum(1 for c in cells if c["display_status"] == "Watch")
-    retake = sum(1 for c in cells if c["display_status"] == "Retake")
-    print(f"\nSpray={spray} Skip={skip} Watch={watch} Retake={retake}")
+        print(f"{c['name']}: green={c['veg_fraction']} "
+              f"spray={c['spray_votes']} check={c['check_votes']} "
+              f"skip={c['skip_votes']} decision={c['display_status']} "
+              f"reason={c['reason']}")
     print()
     print(recommendation_text(cells, result))
     print("Saved results/field_map.png")

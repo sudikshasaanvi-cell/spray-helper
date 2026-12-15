@@ -1,0 +1,72 @@
+Emergency decision test report
+Thresholds come from validation only; tests do not change them.
+
+=== healthy lab (target >= 90% Skip) (20) ===
+samples/test/healthy/00_Tomato___healthy_original_01f98912-9627-4ce0-8f0f-e451b7acbb6c___RS_HL 0509.JPG_b2c2294c-1d52-446d-aa38-e57533232f87.JPG	Skip	healthy	conf=1.000	score=0.000	green=18.0%	severity=-
+samples/test/healthy/01_0c3eaf2d-8203-441d-9248-1c64e00b5b8b___RS_HL 0018.JPG	Skip	healthy	conf=1.000	score=0.000	green=42.6%	severity=-
+samples/test/healthy/02_01f98912-9627-4ce0-8f0f-e451b7acbb6c___RS_HL 0509.JPG	Skip	healthy	conf=1.000	score=0.000	green=18.0%	severity=-
+samples/test/healthy/03_Tomato___healthy_original_1c092a12-ed60-42c8-86b4-0427db78a5d3___RS_HL 0076.JPG_0714ae12-5026-41a8-b6fe-e93873f9b2d2.JPG	Check closer	healthy	conf=0.992	score=0.008	green=42.2%	severity=0.0%
+samples/test/healthy/04_0ed55b5a-55e6-4c9c-bce4-9eba61bc3a6b___RS_HL 9889.JPG	Skip	healthy	conf=1.000	score=0.000	green=45.5%	severity=-
+samples/test/healthy/05_0de569a8-21c5-4d22-b9c9-ba0ef0f2b614___RS_HL 0314.JPG	Skip	healthy	conf=1.000	score=0.000	green=28.5%	severity=-
+samples/test/healthy/06_0d91db63-181b-4c3a-939b-181cc812e466___RS_HL 0308.JPG	Skip	healthy	conf=1.000	score=0.000	green=36.9%	severity=-
+samples/test/healthy/07_0cabff41-b00b-4692-98af-6b8b0aeba7aa___RS_HL 9774.JPG	Skip	healthy	conf=1.000	score=0.000	green=37.0%	severity=-
+samples/test/healthy/08_0bfe260c-a71e-474e-bfb1-78f1e5ca5698___RS_HL 0497.JPG	Skip	healthy	conf=1.000	score=0.000	green=25.7%	severity=-
+samples/test/healthy/09_Tomato___healthy_original_0caff918-5807-40f2-b9e4-7dd34a7bab5d___RS_HL 0345.JPG_6c82f3cf-5b58-4bfc-b194-90fd18ebd359.JPG	Skip	healthy	conf=1.000	score=0.000	green=40.6%	severity=-
+samples/test/healthy/10_1d1221b5-1a59-43bb-a616-8f7a404785b6___RS_HL 0451.JPG	Skip	healthy	conf=1.000	score=0.000	green=13.3%	severity=-
+samples/test/healthy/11_0b330273-890c-4995-af72-cba070fc0061___GH_HL Leaf 312.JPG	Skip	healthy	conf=1.000	score=0.000	green=36.8%	severity=-
+samples/test/healthy/12_1ddf5950-e27f-4928-8f4e-33242953e306___RS_HL 0181.JPG	Skip	healthy	conf=1.000	score=0.000	green=28.5%	severity=-
+samples/test/healthy/13_1af0bfe1-4bcf-4b8b-be66-5d0953eb647e___GH_HL Leaf 482.2.JPG	Skip	healthy	conf=1.000	score=0.000	green=21.7%	severity=-
+samples/test/healthy/14_0a0d6a11-ddd6-4dac-8469-d5f65af5afca___RS_HL 0555.JPG	Skip	healthy	conf=1.000	score=0.000	green=31.4%	severity=-
+samples/test/healthy/15_0d789240-9714-4378-8b63-4afb12ddfa44___RS_HL 9735.JPG	Skip	healthy	conf=1.000	score=0.000	green=34.0%	severity=-
+samples/test/healthy/16_0d932b2a-584e-4971-8590-70c5f0a049cf___RS_HL 9739.JPG	Skip	healthy	conf=1.000	score=0.000	green=43.5%	severity=-
+samples/test/healthy/17_1ca3c77d-13d8-43cc-929f-9c3a79e5dd1b___RS_HL 0250.JPG	Skip	healthy	conf=1.000	score=0.000	green=40.2%	severity=-
+samples/test/healthy/18_1dffd343-4634-4b33-95f4-eecc755aec8f___GH_HL Leaf 168.JPG	Skip	healthy	conf=1.000	score=0.000	green=35.4%	severity=-
+samples/test/healthy/19_1d46ec32-bf0a-4d44-a149-c6fc12920d57___RS_HL 0060.JPG	Skip	healthy	conf=1.000	score=0.000	green=20.3%	severity=-
+actions: {'Skip': 19, 'Check closer': 1}
+
+=== affected lab (target >= 80% Spray or Check closer) (20) ===
+samples/test/affected/00_Bacterial_spot_1dd56ebe-f509-4ec1-a43e-13bd49b263e5___GCREC_Bact.Sp 3832.JPG	Spray	Bacterial spot	conf=0.981	score=1.000	green=38.8%	severity=9.5%
+samples/test/affected/01_Early_blight_0cd1ebaf-3975-4749-b625-50b7b0751c36___RS_Erly.B 7508.JPG	Spray	Spider mites Two-spotted spider mite	conf=0.872	score=1.000	green=34.3%	severity=0.1%
+samples/test/affected/02_Late_blight_01cd2d73-c741-45a5-9610-a2cea2266b80___GHLB2 Leaf 121.JPG	Spray	Late blight	conf=1.000	score=1.000	green=23.4%	severity=9.0%
+samples/test/affected/03_Leaf_Mold_Tomato___Leaf_Mold_original_2b31c158-d7d5-4625-b13b-e3e626d791ff___Crnl_L.Mold 6665.JPG_26841f50-45c6-41a9-9605-7403e56e67d9.JPG	Spray	Leaf Mold	conf=0.902	score=1.000	green=42.8%	severity=0.0%
+samples/test/affected/04_Septoria_leaf_spot_0ea8a7c0-74f4-404b-81f4-233e501dab60___Matt.S_CG 6731.JPG	Spray	Septoria leaf spot	conf=1.000	score=1.000	green=50.6%	severity=1.8%
+samples/test/affected/05_Spider_mites Two-spotted_spider_mite_0d835caf-0069-4fa5-a022-c8cc7763189c___Com.G_SpM_FL 8917.JPG	Spray	Spider mites Two-spotted spider mite	conf=1.000	score=1.000	green=25.4%	severity=0.5%
+samples/test/affected/06_Target_Spot_0eaa45be-4346-4e3c-ab6f-4ce9f9aec1db___Com.G_TgS_FL 7902.JPG	Spray	Target Spot	conf=0.970	score=0.998	green=30.0%	severity=0.0%
+samples/test/affected/07_Tomato_Yellow_Leaf_Curl_Virus_1b951a13-a6af-48f7-8d4c-fbdf2d4d0c7c___UF.GRC_YLCV_Lab 02208.JPG	Spray	Tomato Yellow Leaf Curl Virus	conf=0.993	score=0.998	green=43.2%	severity=11.3%
+samples/test/affected/08_Tomato_mosaic_virus_Tomato___Tomato_mosaic_virus_original_1ae794c7-287b-4a16-9cff-2fa11545eb00___PSU_CG 2102.JPG_20bbc5b3-10f3-45b7-bf5e-00ccef673592.JPG	Spray	Tomato mosaic virus	conf=0.627	score=0.987	green=17.1%	severity=0.0%
+samples/test/affected/09_Bacterial_spot_0afe3bbd-b18b-4c70-8fbd-072844e742a2___GCREC_Bact.Sp 3434.JPG	Spray	Bacterial spot	conf=1.000	score=1.000	green=45.7%	severity=4.0%
+samples/test/affected/10_Early_blight_Tomato___Early_blight_original_1b4a2ad5-057d-4fac-9188-648edbe49751___RS_Erly.B 7767.JPG_9ca15bb4-cf2c-43d1-9f3a-6371cd7c3bdb.JPG	Check closer	Target Spot	conf=0.556	score=1.000	green=36.0%	severity=0.0%
+samples/test/affected/11_Late_blight_1fa37cd4-066e-4deb-ab99-5fa8dcc4481c___RS_Late.B 5454.JPG	No plant found		conf=-	score=-	green=7.4%	severity=-
+samples/test/affected/12_Leaf_Mold_Tomato___Leaf_Mold_original_0eda4dc5-7f7b-4e27-9e53-1e0326eef88e___Crnl_L.Mold 8850.JPG_00695177-a137-41a2-8821-a61e5c5f436b.JPG	Spray	Leaf Mold	conf=0.645	score=1.000	green=37.3%	severity=0.1%
+samples/test/affected/13_Septoria_leaf_spot_0a95b5b7-7bfb-4201-9320-dae33498081a___JR_Sept.L.S 2482.JPG	Spray	Septoria leaf spot	conf=0.754	score=1.000	green=28.8%	severity=4.2%
+samples/test/affected/14_Spider_mites Two-spotted_spider_mite_1e802d57-3ff5-4527-8c9a-b1b764d6ccc9___Com.G_SpM_FL 1522.JPG	Check closer	healthy	conf=0.933	score=0.067	green=36.2%	severity=0.2%
+samples/test/affected/15_Target_Spot_1cf38c9a-f005-455f-9101-a04239ccb9a4___Com.G_TgS_FL 0749.JPG	Check closer	healthy	conf=0.988	score=0.012	green=38.7%	severity=0.0%
+samples/test/affected/16_Tomato_Yellow_Leaf_Curl_Virus_1b02f13d-08c6-4f7b-b0ae-2bc026a92759___YLCV_NREC 2961.JPG	Spray	Tomato Yellow Leaf Curl Virus	conf=1.000	score=1.000	green=32.1%	severity=0.0%
+samples/test/affected/17_Tomato_mosaic_virus_0a7cc59f-b2b0-4201-9c4a-d91eca5c03a3___PSU_CG 2230.JPG	Spray	Tomato mosaic virus	conf=0.999	score=1.000	green=19.1%	severity=0.0%
+samples/test/affected/18_Bacterial_spot_0ad66523-0fca-464d-a6e9-ca2d629e8058___GCREC_Bact.Sp 5945.JPG	Spray	Bacterial spot	conf=0.996	score=1.000	green=48.4%	severity=0.6%
+samples/test/affected/19_Early_blight_0f1fb081-c715-414e-aa64-2c398ba6c320___RS_Erly.B 6382.JPG	Spray	Early blight	conf=0.951	score=1.000	green=34.8%	severity=16.9%
+actions: {'Spray': 16, 'Check closer': 3, 'No plant found': 1}
+
+=== non-plant sand/soil/wall/sky (target 100% No plant found) (13) ===
+samples/negatives/generated_sand/sand_00.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_01.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_02.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_03.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_04.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_05.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_06.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_07.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_08.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/generated_sand/sand_09.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/grey_wall.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/sky_gradient.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+samples/negatives/soil_from_mosaic.png	No plant found		conf=-	score=-	green=0.0%	severity=-
+actions: {'No plant found': 13}
+
+=== real healthy plants (target at most 1 in 5 Spray) (5) ===
+samples/negatives/healthy_real/healthy_01.jpg	Skip	healthy	conf=1.000	score=0.000	green=33.9%	severity=-
+samples/negatives/healthy_real/healthy_02.jpg	Skip	healthy	conf=1.000	score=0.000	green=48.8%	severity=-
+samples/negatives/healthy_real/healthy_03.jpg	Skip	healthy	conf=0.999	score=0.001	green=32.2%	severity=-
+samples/negatives/healthy_real/healthy_04.jpg	Check closer	healthy	conf=0.894	score=0.106	green=34.6%	severity=0.3%
+samples/negatives/healthy_real/healthy_field_01.jpg	Spray	Septoria leaf spot	conf=0.930	score=1.000	green=26.2%	severity=10.7%
+actions: {'Skip': 3, 'Check closer': 1, 'Spray': 1}

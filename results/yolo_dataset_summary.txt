@@ -1,0 +1,11 @@
+PlantDoc tomato -> YOLO 2-class dataset
+source: data/plantdoc_od (train_labels.csv + test_labels.csv)
+output: data/yolo_tomato
+unique images: 594
+skipped: {'rotated_or_dim_mismatch': 36, 'unreadable': 1}
+
+train: 416 images, 196 healthy_leaf boxes, 1277 affected_leaf boxes
+val: 89 images, 39 healthy_leaf boxes, 341 affected_leaf boxes
+test: 89 images, 66 healthy_leaf boxes, 427 affected_leaf boxes
+
+affected_leaf boxes: 2045 (target >= 300) OK

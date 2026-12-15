@@ -1,0 +1,18 @@
+{
+  "auc": 0.8308,
+  "auc_min": 0.8,
+  "healthy_n": 100,
+  "healthy_with_leaf": 97,
+  "healthy_median_pct": 0.0,
+  "healthy_median_max": 3.0,
+  "affected_n": 100,
+  "affected_median_pct": 0.6,
+  "affected_levels": {
+    "Mild": 88,
+    "Moderate": 11,
+    "Severe": 1
+  },
+  "show_levels": true,
+  "reason": "AUC >= 0.8 and healthy median < 3%; keep levels",
+  "source": "results/severity_check_v2.csv"
+}

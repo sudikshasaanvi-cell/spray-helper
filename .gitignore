@@ -6,3 +6,5 @@ __pycache__/
 kaggle.json
 qdrant_db/
 .env
+results/yolo_runs/
+yolov8n.pt

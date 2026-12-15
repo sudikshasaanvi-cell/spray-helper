@@ -58,12 +58,20 @@ def _prep(img_bgr):
     return arr, rgb, resized
 
 
+def predict_probs_batch(images):
+    """Return (class_names, calibrated probabilities) for a list of images."""
+    model, class_names = load()
+    if not images:
+        return class_names, np.zeros((0, len(class_names)), dtype="float32")
+    batch = np.stack([_prep(img)[0][0] for img in images]).astype("float32")
+    probs = model.predict(batch, batch_size=config.BATCH, verbose=0)
+    return class_names, _calibrate(probs)
+
+
 def predict_probs(img_bgr):
     """Return (class_names, calibrated probabilities) for one image."""
-    model, class_names = load()
-    arr, _, _ = _prep(img_bgr)
-    probs = model.predict(arr, verbose=0)
-    return class_names, _calibrate(probs)[0]
+    class_names, probs = predict_probs_batch([img_bgr])
+    return class_names, probs[0]
 
 
 def predict(img_bgr):

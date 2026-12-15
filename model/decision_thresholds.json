@@ -1,0 +1,25 @@
+{
+  "t_low": 0.00389,
+  "t_spray": 0.275987,
+  "conf_min": 0.6,
+  "source": "choose_thresholds.py (validation only)",
+  "sample": {
+    "lab_healthy": 100,
+    "lab_affected": 97,
+    "field_healthy": 12,
+    "field_affected": 132,
+    "gate_skipped": 4
+  },
+  "selection": {
+    "t_spray_rule": "highest precision while recall >= 90% on affected",
+    "t_low_rule": "95th percentile of 100 lab healthy photos",
+    "t_spray_recall": 0.9738,
+    "t_spray_precision": 0.953
+  },
+  "field_healthy_conflict": {
+    "n": 12,
+    "at_or_above_0_999": 11,
+    "t_low_if_included": 1.0,
+    "note": "Field-domain healthy photos mostly saturate at 1.0. Including them in T_LOW sets it to 1.0 and makes every photo Skip, so T_LOW is fitted on lab healthy only. This is reported as a known model limitation."
+  }
+}

@@ -1,0 +1,28 @@
+YOLOv8 training on Google Colab (if local training is too slow)
+===============================================================
+
+The dataset is already built at data/yolo_tomato (594 images, 2045 affected
+boxes). Zip these folders from the project on your Mac:
+
+  zip -r yolo_colab.zip data/yolo_tomato build_yolo_dataset.py train_yolo.py
+
+Then in Colab (GPU runtime: Runtime > Change runtime type > T4 GPU):
+
+  !pip install -q ultralytics
+  from google.colab import files
+  files.upload()          # choose yolo_colab.zip
+  !unzip -q yolo_colab.zip -d /content/spray
+  %cd /content/spray
+  !python train_yolo.py --epochs 50 --imgsz 640
+
+When it finishes, download:
+
+  /content/spray/model/yolo_best.pt
+  /content/spray/results/yolo_metrics.txt
+  /content/spray/results/yolo_samples.png
+
+Put yolo_best.pt back into model/yolo_best.pt in this project. The Streamlit
+app will then show "Use YOLO detector" and the per-square YOLO decision table.
+
+If the dataset zip is too large for the free Colab upload dialog, upload it to
+Google Drive and mount Drive in Colab instead.

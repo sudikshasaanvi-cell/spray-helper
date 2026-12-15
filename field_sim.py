@@ -8,6 +8,9 @@ import matplotlib.pyplot as plt
 
 DOSE_FACTOR = {"Mild": 1.0, "Moderate": 1.0, "Severe": 1.0}  # assumption: sprayed squares get the full label dose; we never change concentration; severity is for priority only
 COLORS = {"infected": "#e06666", "retake": "#ffd966", "healthy": "#93c47d"}
+# The grid key "retake" is kept for old callers, but the screen says
+# "check closer": a soft or unsure photo is not a demand to retake it.
+LABELS = {"infected": "spray", "retake": "check", "healthy": "ok"}
 
 
 def snake_route(rows=3, cols=3):
@@ -59,7 +62,8 @@ def draw(grid, result, title=""):
         for c in range(cols):
             status, level = grid[r][c]
             ax.add_patch(plt.Rectangle((c, rows - 1 - r), 1, 1, fc=COLORS[status], ec="black"))
-            ax.text(c + .5, rows - 1 - r + .8, status + (f"\n{level}" if level else ""), ha="center", va="center", fontsize=8)
+            label = LABELS.get(status, status) + (f"\n{level}" if level else "")
+            ax.text(c + .5, rows - 1 - r + .8, label, ha="center", va="center", fontsize=8)
     pts = [(c + .5, rows - 1 - r + .5) for r, c in result["route"]]
     for i in range(len(pts) - 1):
         on = result["nozzle_on"][i]
