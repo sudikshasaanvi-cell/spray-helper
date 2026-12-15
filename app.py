@@ -590,7 +590,23 @@ with tab_field:
         skipped = int(counts.get("Skip", 0))
         no_plant = int(counts.get("No plant found", 0))
 
-        if sprayed:
+        if not weather_ok:
+            banner_action = "Check closer"
+            headline = "WAIT - do not spray now"
+            rule_text = (wres["why"][0]["text"] if wres.get("why")
+                         else "Weather conditions are not suitable for spraying.")
+            plan = []
+            if sprayed:
+                plan.append(f"{sprayed} of 9 squares to spray")
+            if checked:
+                plan.append(f"{checked} "
+                            f"{'square needs' if checked == 1 else 'squares need'} "
+                            f"a closer look")
+            if not plan:
+                plan.append("no spraying needed")
+            reason = (f"{rule_text} When conditions improve: "
+                      f"{' and '.join(plan)}.")
+        elif sprayed:
             banner_action = "Spray"
             headline = f"Spray {sprayed} of 9 squares"
             parts = []
